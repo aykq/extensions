@@ -136,16 +136,42 @@ async function iconId(dataUrl) {
   return Array.from(new Uint8Array(digest).slice(0, 12), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+const BACKUP_ICON_FIELDS = [["favIconUrl", "favIcon"], ["greyFavIconUrl", "greyIcon"]];
+
 async function packTabIcons(tabs, icons, found) {
   for (const t of tabs || []) {
-    if (t.favIconUrl && t.favIconUrl.startsWith("data:")) {
-      t.favIcon    = await iconId(t.favIconUrl);
-      found[t.favIcon] = t.favIconUrl;
-      t.favIconUrl = "";
-    } else if (t.favIcon && icons[t.favIcon]) {
-      found[t.favIcon] = icons[t.favIcon];
+    for (const [field, ref] of BACKUP_ICON_FIELDS) {
+      if (t[field] && t[field].startsWith("data:")) {
+        t[ref] = await iconId(t[field]);
+        found[t[ref]] = t[field];
+        t[field] = "";
+      } else if (t[ref] && icons[t[ref]]) {
+        found[t[ref]] = icons[t[ref]];
+      }
     }
   }
+}
+
+function trustedGreyIcon(url) {
+  return typeof url === "string" && url.startsWith("data:image/") ? url : "";
+}
+
+async function restoreAsSuspended({ url, title, favIconUrl, greyFavIconUrl }, active) {
+  const uuid = generateUUID();
+  const grey = trustedGreyIcon(greyFavIconUrl);
+  await mutateSuspended((suspended) => {
+    suspended[uuid] = {
+      originalUrl: url,
+      title: title || url,
+      favIconUrl: favIconUrl || "",
+      greyFavIconUrl: grey,
+      suspendedAt: new Date().toISOString(),
+      windowId: null,
+      lastSeen: Date.now(),
+    };
+  });
+  if (!grey) updateGreyFavicon(uuid, favIconUrl || "").catch(() => {});
+  await browser.tabs.create({ url: buildSuspendUrl(uuid, url, title, favIconUrl || ""), active });
 }
 
 async function getBackupIcons() {
@@ -157,8 +183,10 @@ async function getResolvedBackups() {
   const [backups, icons] = await Promise.all([getBackups(), getBackupIcons()]);
   for (const b of backups) {
     for (const t of b.tabs || []) {
-      if (t.favIcon) t.favIconUrl = icons[t.favIcon] || "";
-      delete t.favIcon;
+      for (const [field, ref] of BACKUP_ICON_FIELDS) {
+        if (t[ref]) t[field] = icons[t[ref]] || "";
+        delete t[ref];
+      }
     }
   }
   return backups;
@@ -578,22 +606,10 @@ browser.runtime.onMessage.addListener(async (message, sender) => {
   }
 
   if (action === "restore-tab") {
-    const { url, asSuspended, title, favIconUrl } = message;
+    const { url, asSuspended } = message;
     if (isBlockedUrl(url)) return { error: msg("errCannotRestore") };
     if (asSuspended) {
-      const uuid = generateUUID();
-      await mutateSuspended((suspended) => {
-        suspended[uuid] = {
-          originalUrl: url,
-          title: title || url,
-          favIconUrl: favIconUrl || "",
-          suspendedAt: new Date().toISOString(),
-          windowId: null,
-          lastSeen: Date.now(),
-        };
-      });
-      updateGreyFavicon(uuid, favIconUrl || "").catch(() => {});
-      await browser.tabs.create({ url: buildSuspendUrl(uuid, url, title, favIconUrl) });
+      await restoreAsSuspended(message, true);
     } else {
       await browser.tabs.create({ url });
     }
@@ -605,19 +621,7 @@ browser.runtime.onMessage.addListener(async (message, sender) => {
     for (const t of tabs) {
       if (isBlockedUrl(t.url)) continue;
       if (t.suspended) {
-        const uuid = generateUUID();
-        await mutateSuspended((suspended) => {
-          suspended[uuid] = {
-            originalUrl: t.url,
-            title: t.title || t.url,
-            favIconUrl: t.favIconUrl || "",
-            suspendedAt: new Date().toISOString(),
-            windowId: null,
-            lastSeen: Date.now(),
-          };
-        });
-        updateGreyFavicon(uuid, t.favIconUrl || "").catch(() => {});
-        await browser.tabs.create({ url: buildSuspendUrl(uuid, t.url, t.title, t.favIconUrl || ""), active: false });
+        await restoreAsSuspended(t, false);
       } else {
         await browser.tabs.create({ url: t.url, active: false });
       }
@@ -747,6 +751,7 @@ async function createBackup() {
         url:       originalUrl || tab.url,
         title:     title || tab.title || originalUrl,
         favIconUrl: entry?.favIconUrl || "",
+        greyFavIconUrl: entry?.greyFavIconUrl || "",
         suspended: true,
         pinned:    tab.pinned,
         windowId:  tab.windowId,
@@ -772,6 +777,7 @@ async function createBackup() {
       url:       entry.originalUrl,
       title:     entry.title || entry.originalUrl,
       favIconUrl: entry.favIconUrl || "",
+      greyFavIconUrl: entry.greyFavIconUrl || "",
       suspended: true,
       pinned:    false,
       windowId:  null,
@@ -897,6 +903,7 @@ async function detectOrphanedSuspended() {
     url:       entry.originalUrl,
     title:     entry.title,
     favIconUrl: entry.favIconUrl || "",
+    greyFavIconUrl: entry.greyFavIconUrl || "",
     suspended: true,
     pinned:    false,
     windowId:  null,
