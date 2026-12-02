@@ -147,7 +147,7 @@ function el(tag, className, text) {
 // favIconUrl is page-controlled: assign it to img.src only when it is http(s) or data:image, never write it into an attribute.
 function buildFavicon(tab) {
   const fallback = el("div", "tab-favicon-fallback");
-  const url = tab.favIconUrl || "";
+  const url = tab.favIconUrl || tab.greyFavIconUrl || "";
   if (!/^(https?:\/\/|data:image\/)/i.test(url)) return [fallback];
 
   const img = el("img", "tab-favicon");
@@ -188,6 +188,7 @@ function renderDetailTabs(tabs) {
         url: tab.url,
         title: tab.title,
         favIconUrl: tab.favIconUrl,
+        greyFavIconUrl: tab.greyFavIconUrl,
         asSuspended: tab.suspended,
       });
       showToast(msg("toastTabOpened"));

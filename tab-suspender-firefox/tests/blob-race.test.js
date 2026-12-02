@@ -498,6 +498,37 @@ function boot(world, opts) {
   const restoredK = Object.values(wK.local.suspended || {}).find((e) => e.originalUrl === 'https://a.example/');
   check('a tab restored from a backup keeps its icon source', Boolean(restoredK && restoredK.favIconUrl === iconA), JSON.stringify(restoredK).slice(0, 200));
 
+  const greyOnly = 'data:image/png;base64,R1JFWU9OTFk=';
+  const wG2 = createBrowserWorld([
+    { id: 1, index: 0, windowId: 1, active: true, pinned: false, url: 'https://gorunen.example/', title: 'V' },
+    { id: 2, index: 1, windowId: 1, active: false, pinned: false, discarded: true,
+      url: SUSPEND_PREFIX + '?id=g1&url=https%3A%2F%2Fgri.example%2F&t=G&ts=1', title: 'G' },
+  ]);
+  wG2.local.suspended = {
+    g1: { originalUrl: 'https://gri.example/', title: 'G', favIconUrl: '', greyFavIconUrl: greyOnly, suspendedAt: new Date().toISOString(), lastSeen: Date.now() },
+    g2: { originalUrl: 'https://gri2.example/', title: 'G2', favIconUrl: '', greyFavIconUrl: greyOnly, suspendedAt: new Date().toISOString(), lastSeen: Date.now() },
+  };
+  const swG2 = boot(wG2);
+  for (const fn of swG2.L.onInstalled) await fn();
+  await msg(swG2, { action: 'create-backup-now' });
+  const rawG2 = JSON.stringify(wG2.local.backups);
+  check('the grey icon of a suspended tab is kept in the backup once, not inline',
+    rawG2.indexOf('data:') === -1 && Object.values(wG2.local.backupIcons || {}).filter((v) => v === greyOnly).length === 1, rawG2.slice(0, 300));
+  const gotG2 = await msg(swG2, { action: 'get-backups' });
+  const tabsG2 = gotG2.backups[0].tabs.filter((t) => t.suspended);
+  check('get-backups returns the grey icon for both the visible and the hidden suspended tab',
+    tabsG2.length === 2 && tabsG2.every((t) => t.greyFavIconUrl === greyOnly && !('greyIcon' in t)), JSON.stringify(tabsG2).slice(0, 300));
+  await msg(swG2, { action: 'restore-tab', url: 'https://gri.example/', asSuspended: true, title: 'G', favIconUrl: '', greyFavIconUrl: greyOnly });
+  const newG2 = Object.entries(wG2.local.suspended).find(([id, e]) => id !== 'g1' && id !== 'g2' && e.originalUrl === 'https://gri.example/');
+  check('restoring as suspended uses the backed-up grey icon when the site icon is missing',
+    Boolean(newG2 && newG2[1].greyFavIconUrl === greyOnly), JSON.stringify(newG2));
+  await msg(swG2, { action: 'restore-all-backup', tabs: tabsG2 });
+  const allG2 = Object.values(wG2.local.suspended).filter((e) => e.greyFavIconUrl === greyOnly);
+  check('restore-all also carries the grey icon over', allG2.length === 5, String(allG2.length));
+  await msg(swG2, { action: 'restore-tab', url: 'https://kotu.example/', asSuspended: true, title: 'K', favIconUrl: '', greyFavIconUrl: 'javascript:alert(1)' });
+  const badG2 = Object.values(wG2.local.suspended).find((e) => e.originalUrl === 'https://kotu.example/');
+  check('a grey icon that is not a data:image URL is ignored', Boolean(badG2) && !badG2.greyFavIconUrl, JSON.stringify(badG2));
+
   console.log('\n-- Repairing records lost earlier --');
   const greyFromSession = 'data:image/png;base64,U0VTU0lPTg==';
   const wP = createBrowserWorld([
