@@ -149,6 +149,9 @@ async function render() {
 
   loadFavicon(baseEntry.favIconUrl);
   setTabFavicon(baseEntry.greyFavIconUrl);
+  if (currentUUID && !baseEntry.greyFavIconUrl) {
+    browser.runtime.sendMessage({ action: "repair-record" }).catch(() => {});
+  }
 
   if (baseEntry.suspendedAt) startElapsedTimer(baseEntry.suspendedAt);
   else setText("time-elapsed", "—");

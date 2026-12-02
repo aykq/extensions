@@ -515,6 +515,7 @@ async function handleMessage(message, sender) {
         originalUrl: url,
         title: title || url,
         favIconUrl: storableFavIconUrl(favIconUrl),
+        greyFavIconUrl: await withTimeout(toGreyscaleFavicon(favIconUrl || "", url), FAVICON_TIMEOUT_MS).catch(() => ""),
         suspendedAt: new Date().toISOString(),
         windowId: null,
       });
@@ -535,6 +536,7 @@ async function handleMessage(message, sender) {
           originalUrl: t.url,
           title: t.title || t.url,
           favIconUrl: storableFavIconUrl(t.favIconUrl),
+          greyFavIconUrl: await withTimeout(toGreyscaleFavicon(t.favIconUrl || "", t.url), FAVICON_TIMEOUT_MS).catch(() => ""),
           suspendedAt: new Date().toISOString(),
           windowId: null,
         });

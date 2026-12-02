@@ -681,6 +681,19 @@ function bootServiceWorker(world, opts) {
   check('when the icon cannot be generated nothing is reloaded or stored',
     world16.reloaded.length === 0 && !readSuspended(world16).r2, JSON.stringify(world16.reloaded));
 
+  console.log('\n-- Restoring a backup tab as suspended --');
+  const worldB = createBrowserWorld([
+    { id: 1, index: 0, windowId: 1, active: true, pinned: false, url: 'https://p.example/', title: 'P' },
+  ]);
+  const swB = bootServiceWorker(worldB, { favicon: true });
+  const sendB = (m) => new Promise((resolve) => swB.L.onMessage[0](m, {}, resolve));
+  await sendB({ action: 'restore-tab', url: 'https://yedek.example/', asSuspended: true, title: 'Y', favIconUrl: 'https://yedek.example/f.ico' });
+  await sendB({ action: 'restore-all-backup', tabs: [{ url: 'https://yedek.example/2', title: 'Y2', suspended: true }] });
+  const restoredB = Object.values(readSuspended(worldB));
+  check('restored-as-suspended tabs get a grey icon too',
+    restoredB.length === 2 && restoredB.every((e) => /^data:image\/png/.test(e.greyFavIconUrl || '')),
+    JSON.stringify(restoredB.map((e) => (e.greyFavIconUrl || '').slice(0, 15))));
+
   console.log('\n-- Favicon generation fails (offline) --');
   const world4 = createBrowserWorld([
     { id: 1, index: 0, windowId: 1, active: true, pinned: false, highlighted: true,
