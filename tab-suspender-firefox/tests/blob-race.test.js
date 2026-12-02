@@ -129,7 +129,7 @@ function boot(world, opts) {
     Object: Object, Array: Array, Set: Set, Map: Map,
     String: String, Number: Number, Boolean: Boolean, Error: Error,
     URL: URL, URLSearchParams: URLSearchParams, crypto: crypto,
-    Uint8Array: Uint8Array, RegExp: RegExp,
+    Uint8Array: Uint8Array, RegExp: RegExp, TextEncoder: TextEncoder, structuredClone: structuredClone,
     fetch: async () => { throw new Error('offline in test'); },
     createImageBitmap: async () => { throw new Error('offline in test'); },
     OffscreenCanvas: function () { throw new Error('offline in test'); },
@@ -469,6 +469,34 @@ function boot(world, opts) {
   for (const fn of swZ2.L.onAlarm) await fn({ name: 'tab-backup' });
   check('a record unseen for over 30 days is still treated as orphaned',
     !wZ2.local.suspended.gone && (wZ2.local.backups || []).some((b) => b.isOrphanedSession), JSON.stringify(wZ2.local.suspended));
+
+  console.log('\n-- Backup size --');
+  const iconA = 'data:image/png;base64,' + 'A'.repeat(4000);
+  const wK = createBrowserWorld([
+    { id: 1, index: 0, windowId: 1, active: true, pinned: false, url: 'https://a.example/', title: 'A', favIconUrl: iconA },
+    { id: 2, index: 1, windowId: 1, active: false, pinned: false, url: 'https://a.example/2', title: 'A2', favIconUrl: iconA },
+  ]);
+  wK.local.backups = [{ timestamp: 'old', tabCount: 1, tabs: [{ url: 'https://eski.example/', title: 'E', favIconUrl: iconA, suspended: true, pinned: false, windowId: 1 }] }];
+  const swK = boot(wK);
+  for (const fn of swK.L.onInstalled) await fn();
+  await msg(swK, { action: 'create-backup-now' });
+  const rawK = JSON.stringify(wK.local.backups);
+  check('backups no longer embed data: icons', rawK.indexOf('data:') === -1, rawK.slice(0, 300));
+  check('a shared icon is stored once', Object.keys(wK.local.backupIcons || {}).length === 1, JSON.stringify(Object.keys(wK.local.backupIcons || {})));
+  const gotK = await msg(swK, { action: 'get-backups' });
+  check('get-backups returns the icons in place, older backups included',
+    gotK.backups.length === 2 && gotK.backups.every((b) => b.tabs.every((t) => t.favIconUrl === iconA && !('favIcon' in t))),
+    JSON.stringify(gotK.backups).slice(0, 300));
+  await msg(swK, { action: 'create-backup-now' });
+  check('an unchanged tab list does not add a backup', wK.local.backups.length === 2, String(wK.local.backups.length));
+  wK.tabs.push({ id: 3, index: 2, windowId: 1, active: false, pinned: false, url: 'https://b.example/', title: 'B', favIconUrl: 'data:image/png;base64,QkJC' });
+  await msg(swK, { action: 'create-backup-now' });
+  check('a changed tab list adds a backup', wK.local.backups.length === 3 && Object.keys(wK.local.backupIcons).length === 2, String(wK.local.backups.length));
+  await msg(swK, { action: 'delete-backup', timestamp: wK.local.backups[0].timestamp });
+  check('deleting a backup drops icons no backup uses', Object.keys(wK.local.backupIcons).length === 1, JSON.stringify(Object.keys(wK.local.backupIcons)));
+  await msg(swK, { action: 'restore-tab', url: 'https://a.example/', asSuspended: true, title: 'A', favIconUrl: gotK.backups[0].tabs[0].favIconUrl });
+  const restoredK = Object.values(wK.local.suspended || {}).find((e) => e.originalUrl === 'https://a.example/');
+  check('a tab restored from a backup keeps its icon source', Boolean(restoredK && restoredK.favIconUrl === iconA), JSON.stringify(restoredK).slice(0, 200));
 
   console.log('\n-- Repairing records lost earlier --');
   const greyFromSession = 'data:image/png;base64,U0VTU0lPTg==';

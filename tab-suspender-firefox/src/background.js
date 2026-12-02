@@ -129,13 +129,56 @@ async function setBackups(backups) {
   await browser.storage.local.set({ backups });
 }
 
+const BACKUP_ICONS_KEY = "backupIcons";
+
+async function iconId(dataUrl) {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(dataUrl));
+  return Array.from(new Uint8Array(digest).slice(0, 12), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+async function packTabIcons(tabs, icons, found) {
+  for (const t of tabs || []) {
+    if (t.favIconUrl && t.favIconUrl.startsWith("data:")) {
+      t.favIcon    = await iconId(t.favIconUrl);
+      found[t.favIcon] = t.favIconUrl;
+      t.favIconUrl = "";
+    } else if (t.favIcon && icons[t.favIcon]) {
+      found[t.favIcon] = icons[t.favIcon];
+    }
+  }
+}
+
+async function getBackupIcons() {
+  const { [BACKUP_ICONS_KEY]: icons = {} } = await browser.storage.local.get(BACKUP_ICONS_KEY);
+  return icons;
+}
+
+async function getResolvedBackups() {
+  const [backups, icons] = await Promise.all([getBackups(), getBackupIcons()]);
+  for (const b of backups) {
+    for (const t of b.tabs || []) {
+      if (t.favIcon) t.favIconUrl = icons[t.favIcon] || "";
+      delete t.favIcon;
+    }
+  }
+  return backups;
+}
+
 let backupsChain = Promise.resolve();
 
 function mutateBackups(fn) {
   const run = backupsChain.then(async () => {
     const backups = await getBackups();
     const result = await fn(backups);
+    if (result === false) return result;
+    const icons = await getBackupIcons();
+    const used  = {};
+    for (const b of backups) await packTabIcons(b.tabs, icons, used);
     await setBackups(backups);
+    const usedIds = Object.keys(used);
+    if (usedIds.length !== Object.keys(icons).length || usedIds.some((id) => !(id in icons))) {
+      await browser.storage.local.set({ [BACKUP_ICONS_KEY]: used });
+    }
     return result;
   });
   backupsChain = run.then(() => {}, () => {});
@@ -525,7 +568,7 @@ browser.runtime.onMessage.addListener(async (message, sender) => {
   }
 
   if (action === "get-backups") {
-    const backups = await getBackups();
+    const backups = await getResolvedBackups();
     return { backups };
   }
 
@@ -741,7 +784,13 @@ async function createBackup() {
     tabs:      filteredTabs,
   };
 
-  await mutateBackups((backups) => {
+  await mutateBackups(async (backups) => {
+    const latest = backups[0];
+    if (latest && !latest.isOrphanedSession) {
+      const packed = structuredClone(snapshot.tabs);
+      await packTabIcons(packed, {}, {});
+      if (JSON.stringify(latest.tabs) === JSON.stringify(packed)) return false;
+    }
     backups.unshift(snapshot);
     if (backups.length > MAX_BACKUPS) backups.splice(MAX_BACKUPS);
   });
