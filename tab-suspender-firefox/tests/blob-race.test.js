@@ -14,6 +14,8 @@ const SRC = fs.readFileSync(path.join(__dirname, '..', 'src', 'background.js'), 
 const MSGS = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'src', '_locales', 'en', 'messages.json'), 'utf8'));
 const EXT_ORIGIN = 'moz-extension://11111111-2222-3333-4444-555555555555/';
 const SUSPEND_PREFIX = EXT_ORIGIN + 'suspend/suspend.html';
+// Base64 of "BLUE"; the favicon stub decodes any data URL containing it to blue pixels.
+const BLUE_ICON_MARK = 'QkxVRQ';
 
 let pass = 0;
 let fail = 0;
@@ -107,6 +109,7 @@ function boot(world, opts) {
         return clone(t);
       },
       update: async (id, props) => {
+        if (world.onUpdate) world.onUpdate(id, props);
         world.updates.push(Object.assign({ id: id }, props));
         const t = world.tabs.find((x) => x.id === id);
         if (t) Object.assign(t, props);
@@ -137,17 +140,35 @@ function boot(world, opts) {
     const delay = (ms) => new Promise((r) => setTimeout(r, ms));
     const noop = () => {};
     sandbox.Blob = Blob;
-    sandbox.fetch = async () => {
+    sandbox.fetch = async (url) => {
       await delay(40);
-      return { ok: true, headers: { get: () => null }, blob: async () => new Blob([new Uint8Array([1, 2, 3, 4])]) };
+      const blob = new Blob([new Uint8Array([1, 2, 3, 4])]);
+      blob.tint = String(url).indexOf(BLUE_ICON_MARK) !== -1 ? 'blue' : 'grey';
+      blob.svg = String(url).indexOf('.svg') !== -1 || String(url).indexOf('image/svg') !== -1;
+      return { ok: true, headers: { get: () => null }, blob: async () => blob };
     };
     sandbox.AbortController = AbortController;
-    sandbox.createImageBitmap = async () => ({ width: 32, height: 32, close: noop });
+    sandbox.createImageBitmap = async (blob) => {
+      if (blob && blob.svg) { const e = new Error('svg'); e.name = 'InvalidStateError'; throw e; }
+      return { width: 32, height: 32, close: noop, tint: blob && blob.tint };
+    };
+    sandbox.Image = function () { this.naturalWidth = 32; this.tint = 'grey'; this.decode = async () => {}; };
     sandbox.OffscreenCanvas = function () {
+      let tint = 'grey';
       return {
         getContext: () => ({
           filter: '', fillStyle: '',
-          drawImage: noop, beginPath: noop, arc: noop, fill: noop, roundRect: noop,
+          drawImage: (img) => { tint = (img && img.tint) || 'grey'; },
+          beginPath: noop, arc: noop, fill: noop, roundRect: noop,
+          getImageData: (x, y, w, h) => {
+            const data = new Uint8ClampedArray(w * h * 4);
+            for (let i = 0; i < data.length; i += 4) {
+              if (tint === 'blue') { data[i] = 20; data[i + 1] = 90; data[i + 2] = 240; }
+              else { data[i] = data[i + 1] = data[i + 2] = 128; }
+              data[i + 3] = 255;
+            }
+            return { data };
+          },
         }),
         convertToBlob: async () => new Blob([new Uint8Array([137, 80, 78, 71])]),
       };
@@ -416,6 +437,119 @@ function boot(world, opts) {
   for (const fn of swI.L.onInstalled) await fn();
   const rI = await msg(swI, { action: 'suspend-active' });
   check('a private tab is NOT suspended', Boolean(rI && rI.error) && wI.updates.length === 0, JSON.stringify([rI, wI.updates]));
+
+  console.log('\n-- Zen workspaces: tabs.query sees only the active workspace --');
+  const oldTs = new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString();
+  const wZ = createBrowserWorld([
+    { id: 1, index: 0, windowId: 1, active: true, pinned: false, url: 'https://gorunen.example/', title: 'V' },
+  ]);
+  wZ.local.suspended = {
+    hidden: { originalUrl: 'https://baska-alan.example/', title: 'H', favIconUrl: '', greyFavIconUrl: 'data:image/png;base64,R1JFWQ==', suspendedAt: oldTs },
+  };
+  const swZ = boot(wZ);
+  for (const fn of swZ.L.onInstalled) await fn();
+  for (const fn of swZ.L.onAlarm) await fn({ name: 'tab-backup' });
+  for (const fn of swZ.L.onAlarm) await fn({ name: 'orphan-startup-check' });
+  check('a record whose tab is in another workspace is NOT deleted by the backup pass',
+    Boolean(wZ.local.suspended.hidden && wZ.local.suspended.hidden.greyFavIconUrl), JSON.stringify(wZ.local.suspended));
+  check('no false orphan snapshot is written for it',
+    !(wZ.local.backups || []).some((b) => b.isOrphanedSession), JSON.stringify(wZ.local.backups));
+  check('the backup still lists the suspended tab of the other workspace',
+    (wZ.local.backups || [])[0] && wZ.local.backups[0].tabs.some((t) => t.url === 'https://baska-alan.example/' && t.suspended),
+    JSON.stringify((wZ.local.backups || [])[0]));
+
+  const wZ2 = createBrowserWorld([
+    { id: 1, index: 0, windowId: 1, active: true, pinned: false, url: 'https://gorunen.example/', title: 'V' },
+  ]);
+  wZ2.local.suspended = {
+    gone: { originalUrl: 'https://kapandi.example/', title: 'G', suspendedAt: oldTs, lastSeen: Date.now() - 31 * 24 * 60 * 60 * 1000 },
+  };
+  const swZ2 = boot(wZ2);
+  for (const fn of swZ2.L.onInstalled) await fn();
+  for (const fn of swZ2.L.onAlarm) await fn({ name: 'tab-backup' });
+  check('a record unseen for over 30 days is still treated as orphaned',
+    !wZ2.local.suspended.gone && (wZ2.local.backups || []).some((b) => b.isOrphanedSession), JSON.stringify(wZ2.local.suspended));
+
+  console.log('\n-- Repairing records lost earlier --');
+  const greyFromSession = 'data:image/png;base64,U0VTU0lPTg==';
+  const wP = createBrowserWorld([
+    { id: 1, index: 0, windowId: 1, active: true, pinned: false, url: 'https://aktif.example/', title: 'A' },
+    { id: 2, index: 1, windowId: 1, active: false, pinned: false, discarded: true, favIconUrl: greyFromSession,
+      url: SUSPEND_PREFIX + '?id=lost1&url=' + encodeURIComponent('https://kayip.example/1') + '&t=K1&ts=' + encodeURIComponent(oldTs), title: 'K1' },
+    { id: 3, index: 2, windowId: 1, active: false, pinned: false, discarded: true, favIconUrl: EXT_ORIGIN + 'icons/48.png',
+      url: SUSPEND_PREFIX + '?id=lost2&url=' + encodeURIComponent('https://kayip.example/2') + '&t=K2&ts=1', title: 'K2' },
+  ]);
+  wP.local.suspended = {};
+  const swP = boot(wP, { favicon: true });
+  for (const fn of swP.L.onInstalled) await fn();
+  for (const fn of swP.L.onAlarm) await fn({ name: 'tab-backup' });
+  const r1 = wP.local.suspended.lost1;
+  check('a lost record is rebuilt from the suspend URL',
+    Boolean(r1 && r1.originalUrl === 'https://kayip.example/1' && r1.title === 'K1' && r1.suspendedAt === oldTs), JSON.stringify(r1));
+  check('the rebuilt record takes the grey icon the session kept on the tab',
+    Boolean(r1 && r1.greyFavIconUrl === greyFromSession), JSON.stringify(r1));
+  const r2 = wP.local.suspended.lost2;
+  check('the extension pause icon is never stored as the grey icon',
+    Boolean(r2) && !r2.greyFavIconUrl, JSON.stringify(r2));
+
+  // Zen re-encodes the pause icon, so it reaches the extension as a data: URL that matches no bundled file.
+  const stubPauseData = 'data:image/png;base64,' + BLUE_ICON_MARK + '==';
+  const wP3 = createBrowserWorld([
+    { id: 1, index: 0, windowId: 1, active: true, pinned: false, url: 'https://aktif.example/', title: 'A' },
+    { id: 4, index: 1, windowId: 1, active: false, pinned: false, discarded: true, favIconUrl: stubPauseData,
+      url: SUSPEND_PREFIX + '?id=lost3&url=' + encodeURIComponent('https://kayip.example/3') + '&t=K3&ts=1', title: 'K3' },
+  ]);
+  wP3.local.suspended = {};
+  const swP3 = boot(wP3, { favicon: true });
+  for (const fn of swP3.L.onInstalled) await fn();
+  for (const fn of swP3.L.onAlarm) await fn({ name: 'tab-backup' });
+  check('the pause icon reported as a data: URL is not taken for the grey icon',
+    Boolean(wP3.local.suspended.lost3) && !wP3.local.suspended.lost3.greyFavIconUrl, JSON.stringify(wP3.local.suspended.lost3));
+
+  const wP2 = createBrowserWorld([
+    { id: 5, index: 0, windowId: 1, active: true, pinned: false, discarded: false, status: 'complete',
+      url: SUSPEND_PREFIX + '?id=page&url=' + encodeURIComponent('https://sayfa.example/') + '&t=S&ts=1', title: 'S' },
+  ]);
+  wP2.local.suspended = { page: { originalUrl: 'https://sayfa.example/', title: 'S', favIconUrl: 'https://sayfa.example/f.ico', greyFavIconUrl: '' } };
+  const swP2 = boot(wP2, { favicon: true });
+  for (const fn of swP2.L.onInstalled) await fn();
+  await msg(swP2, { action: 'repair-record' }, { id: undefined, tab: wP2.tabs[0] });
+  check('the page can ask for its missing grey icon to be generated again',
+    Boolean(wP2.local.suspended.page.greyFavIconUrl), JSON.stringify(wP2.local.suspended.page));
+
+  console.log('\n-- Grey icon is ready before the page loads --');
+  const wG = createBrowserWorld([
+    { id: 1, index: 0, windowId: 1, active: true, pinned: false, url: 'https://ilk.example/', title: 'I', favIconUrl: 'https://ilk.example/f.ico' },
+  ]);
+  let greyAtNavigation = null;
+  wG.onUpdate = (id, props) => {
+    if (String(props.url || '').indexOf(SUSPEND_PREFIX) !== 0) return;
+    const uuid = new URL(props.url).searchParams.get('id');
+    greyAtNavigation = Boolean(wG.local.suspended && wG.local.suspended[uuid] && wG.local.suspended[uuid].greyFavIconUrl);
+  };
+  const swG = boot(wG, { favicon: true });
+  for (const fn of swG.L.onInstalled) await fn();
+  await msg(swG, { action: 'suspend-active' });
+  check('the record already holds the grey icon when the tab navigates to the suspend page',
+    greyAtNavigation === true, String(greyAtNavigation));
+
+  const wS = createBrowserWorld([
+    { id: 1, index: 0, windowId: 1, active: true, pinned: false, url: 'https://svg.example/', title: 'S', favIconUrl: 'https://svg.example/icon.svg' },
+  ]);
+  const swS = boot(wS, { favicon: true });
+  for (const fn of swS.L.onInstalled) await fn();
+  await msg(swS, { action: 'suspend-active' });
+  const rs = Object.values(wS.local.suspended || {})[0];
+  check('an SVG favicon still gets a grey icon', Boolean(rs && rs.greyFavIconUrl), JSON.stringify(rs));
+
+  const wB = createBrowserWorld([{ id: 1, index: 0, windowId: 1, active: true, pinned: false, url: 'https://p.example/', title: 'P' }]);
+  const swB = boot(wB, { favicon: true });
+  for (const fn of swB.L.onInstalled) await fn();
+  await msg(swB, { action: 'restore-tab', url: 'https://yedek.example/', asSuspended: true, title: 'Y', favIconUrl: 'https://yedek.example/f.ico' });
+  await settle();
+  const rb = Object.values(wB.local.suspended || {})[0];
+  check('restoring a backup tab as suspended also generates its grey icon',
+    Boolean(rb && rb.greyFavIconUrl), JSON.stringify(rb));
 
   console.log('\n' + (fail === 0
     ? 'ALL TESTS PASSED (' + pass + ')'

@@ -6,14 +6,21 @@ const AUTO_SUSPEND_ALARM          = "auto-suspend-check";
 const ORPHAN_STARTUP_ALARM        = "orphan-startup-check";
 // A tab that is still navigating can look orphaned, so young records are skipped.
 const ORPHAN_MIN_AGE_MS           = 10 * 60 * 1000;
+// Zen lists only the active workspace's tabs, so a record is orphaned only after its tab has been unseen for this long.
+const ORPHAN_UNSEEN_MS            = 30 * 24 * 60 * 60 * 1000;
+const LAST_SEEN_REFRESH_MS        = 24 * 60 * 60 * 1000;
 const DEFAULT_BACKUP_INTERVAL_MINUTES = 5;
 const MIN_BACKUP_INTERVAL_MINUTES     = 1;
 const MAX_BACKUP_INTERVAL_MINUTES     = 180;
 const AUTO_SUSPEND_CHECK_INTERVAL = 1;
 const MAX_BACKUPS                 = 20;
-const FAVICON_TIMEOUT_MS          = 2000;
+const FAVICON_TIMEOUT_MS          = 3000;
 // Time for the browser to store the new tab icon before the tab is discarded.
 const FAVICON_PERSIST_GRACE_MS    = 350;
+const FAVICON_WAIT_MS             = 2000;
+const FAVICON_POLL_MS             = 100;
+
+function sleep(ms) { return new Promise((resolve) => setTimeout(resolve, ms)); }
 
 function generateUUID() {
   return crypto.randomUUID();
@@ -149,31 +156,77 @@ async function toGreyscaleFavicon(favIconUrl) {
     if (Number(response.headers.get("content-length") || 0) > FAVICON_MAX_BYTES) return "";
     const blob = await response.blob();
     if (blob.size > FAVICON_MAX_BYTES) return "";
-    const bitmap = await createImageBitmap(blob);
+    const image = await decodeImage(blob);
 
-    const size = Math.min(bitmap.width || 32, 64);
+    const size = Math.min(image.width || 32, 64);
     const canvas = new OffscreenCanvas(size, size);
     const ctx = canvas.getContext("2d");
 
     ctx.filter = "grayscale(100%) opacity(45%)";
-    ctx.drawImage(bitmap, 0, 0, size, size);
-    bitmap.close();
+    ctx.drawImage(image.source, 0, 0, size, size);
+    image.close();
     ctx.filter = "none";
 
     drawPauseOverlay(ctx, size);
 
     const greyscaleBlob = await canvas.convertToBlob({ type: "image/png" });
 
-    return new Promise((resolve) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(reader.result);
-      reader.onerror = () => resolve("");
-      reader.readAsDataURL(greyscaleBlob);
-    });
-  } catch {
+    return await blobToDataUrl(greyscaleBlob);
+  } catch (err) {
+    console.warn("[tab-suspender] grey icon failed:", err?.name || err);
     return "";
   } finally {
     clearTimeout(timer);
+  }
+}
+
+async function decodeImage(blob) {
+  try {
+    const bitmap = await createImageBitmap(blob);
+    return { source: bitmap, width: bitmap.width, close: () => bitmap.close() };
+  } catch (err) {
+    // Firefox's createImageBitmap rejects SVG favicons with InvalidStateError; an <img> element decodes them.
+    if (typeof Image !== "function") throw err;
+    const objectUrl = URL.createObjectURL(blob);
+    try {
+      const img = new Image();
+      img.src = objectUrl;
+      await img.decode();
+      return { source: img, width: img.naturalWidth || 32, close: () => {} };
+    } finally {
+      URL.revokeObjectURL(objectUrl);
+    }
+  }
+}
+
+function blobToDataUrl(blob) {
+  return new Promise((resolve) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => resolve("");
+    reader.readAsDataURL(blob);
+  });
+}
+
+// Zen re-encodes tab icons, so the blue pause icon is told apart from a grey icon by its pixels, not by its string.
+async function isGreyIcon(url) {
+  if (!url || !url.startsWith("data:image/")) return false;
+  try {
+    const image = await decodeImage(await (await fetch(url)).blob());
+    const canvas = new OffscreenCanvas(16, 16);
+    const ctx = canvas.getContext("2d");
+    ctx.drawImage(image.source, 0, 0, 16, 16);
+    image.close();
+    const { data } = ctx.getImageData(0, 0, 16, 16);
+    for (let i = 0; i < data.length; i += 4) {
+      if (data[i + 3] < 64) continue;
+      const hi = Math.max(data[i], data[i + 1], data[i + 2]);
+      const lo = Math.min(data[i], data[i + 1], data[i + 2]);
+      if (hi - lo > 48) return false;
+    }
+    return true;
+  } catch {
+    return false;
   }
 }
 
@@ -203,9 +256,8 @@ function drawPauseOverlay(ctx, canvasSize) {
   ctx.fill();
 }
 
-// tabId to a promise that must settle before discarding (grayscale favicon plus time for the browser to persist it). Both discard paths await it.
-const faviconReadyPromises = new Map();
 const suspendingTabs      = new Set();
+const discardingTabs      = new Set();
 
 // tabId to a timestamp before which the tab must not be discarded while a restore is navigating.
 const restoringUntil   = new Map();
@@ -241,41 +293,43 @@ async function suspendTabUnguarded(tab) {
   const uuid        = generateUUID();
   const suspendedAt = new Date().toISOString();
 
-  const suspendUrl = buildSuspendUrl(uuid, tab.url, tab.title || tab.url, tab.favIconUrl || "");
-  // Navigate first: the placeholder reads its data from its own URL, so the tab does not wait for storage.
-  await browser.tabs.update(tab.id, { url: suspendUrl });
+  // Generate before navigating: the page reads the icon from the record on its first render, and a discarded page can no longer update it.
+  const greyFavIconUrl = await withTimeout(toGreyscaleFavicon(tab.favIconUrl || ""), FAVICON_TIMEOUT_MS);
 
   await mutateSuspended((suspended) => {
     suspended[uuid] = {
       originalUrl: tab.url,
       title: tab.title || tab.url,
       favIconUrl: tab.favIconUrl || "",
-      greyFavIconUrl: "",
+      greyFavIconUrl,
       suspendedAt,
       windowId: tab.windowId,
+      lastSeen: Date.now(),
     };
   });
 
-  const greyReady = updateGreyFavicon(uuid, tab.favIconUrl || "");
+  const suspendUrl = buildSuspendUrl(uuid, tab.url, tab.title || tab.url, tab.favIconUrl || "");
+  await browser.tabs.update(tab.id, { url: suspendUrl });
 
-  // Discarding before the grayscale icon is applied freezes the tab on the plain extension icon, a discarded page can no longer update it.
-  const readyToDiscard = greyReady
-    .catch(() => {})
-    .then(() => new Promise((resolve) => setTimeout(resolve, FAVICON_PERSIST_GRACE_MS)));
-  faviconReadyPromises.set(tab.id, readyToDiscard);
-  readyToDiscard.finally(() => {
-    if (faviconReadyPromises.get(tab.id) === readyToDiscard) faviconReadyPromises.delete(tab.id);
-  });
-
-  waitForTabToLoad(tab.id, suspendUrl, async () => {
-    await readyToDiscard;
-    const fresh = await browser.tabs.get(tab.id).catch(() => null);
-    if (!fresh || fresh.discarded || fresh.status === "loading" || !isSuspendPage(fresh.url)) return;
-    if ((restoringUntil.get(tab.id) || 0) > Date.now()) return;
-    browser.tabs.discard(tab.id).catch(() => {});
-  });
+  waitForTabToLoad(tab.id, suspendUrl, () => discardIfSuspended(tab.id));
 
   return { success: true, uuid };
+}
+
+// Discarding before the grey icon reaches the tab freezes the tab on the plain extension icon.
+async function waitForTabFavicon(tab) {
+  const uuid = extractUUIDFromUrl(tab.url);
+  if (!uuid) return;
+  const entry = (await getSuspended())[uuid];
+  if (!entry?.greyFavIconUrl) return;
+  const deadline = Date.now() + FAVICON_WAIT_MS;
+  while (Date.now() < deadline) {
+    const t = await browser.tabs.get(tab.id).catch(() => null);
+    if (!t) return;
+    if (await isGreyIcon(t.favIconUrl || "")) break;
+    await sleep(FAVICON_POLL_MS);
+  }
+  await sleep(FAVICON_PERSIST_GRACE_MS);
 }
 
 async function updateGreyFavicon(uuid, favIconUrl) {
@@ -303,30 +357,94 @@ function waitForTabToLoad(tabId, expectedUrl, callback) {
 }
 
 async function discardIfSuspended(tabId) {
-  if (tabId === undefined || tabId === null) return;
-
-  let tab;
+  if (tabId === undefined || tabId === null || discardingTabs.has(tabId)) return;
+  discardingTabs.add(tabId);
   try {
-    tab = await browser.tabs.get(tabId);
-  } catch {
-    return;
+    const tab = await browser.tabs.get(tabId).catch(() => null);
+    if (!tab || tab.discarded || !isSuspendPage(tab.url)) return;
+
+    await waitForTabFavicon(tab);
+
+    const fresh = await browser.tabs.get(tabId).catch(() => null);
+    if (!isDiscardable(fresh)) return;
+
+    await browser.tabs.discard(tabId).catch(() => {});
+
+    const after = await browser.tabs.get(tabId).catch(() => null);
+    if (after && !after.discarded) {
+      console.warn(`[tab-suspender] discard failed: tab ${tabId}`);
+    }
+  } finally {
+    discardingTabs.delete(tabId);
+  }
+}
+
+async function repairSuspendedRecords(tabs) {
+  const now     = Date.now();
+  const all     = tabs || await browser.tabs.query({});
+  const visible = all.filter((t) => isSuspendPage(t.url) && extractUUIDFromUrl(t.url));
+  const current = await getSuspended();
+  const patches = new Map();
+
+  for (const t of visible) {
+    const uuid  = extractUUIDFromUrl(t.url);
+    const entry = current[uuid];
+    if (entry?.greyFavIconUrl) continue;
+
+    const tabIcon = t.favIconUrl || "";
+    let grey = (await isGreyIcon(tabIcon)) ? tabIcon : "";
+    if (!grey) {
+      const source = entry?.favIconUrl || new URL(t.url).searchParams.get("fav") || "";
+      if (source) grey = await withTimeout(toGreyscaleFavicon(source), FAVICON_TIMEOUT_MS);
+    }
+
+    if (entry) {
+      if (grey) patches.set(uuid, { greyFavIconUrl: grey });
+      continue;
+    }
+    const originalUrl = urlParamOf(t.url);
+    if (!originalUrl) continue;
+    const params = new URL(t.url).searchParams;
+    const ts     = params.get("ts") || "";
+    patches.set(uuid, {
+      originalUrl,
+      title: params.get("t") || t.title || originalUrl,
+      favIconUrl: params.get("fav") || "",
+      greyFavIconUrl: grey,
+      suspendedAt: Number.isNaN(Date.parse(ts)) ? new Date().toISOString() : ts,
+      windowId: t.windowId,
+    });
   }
 
-  if (tab.discarded) return;
-  if (!isSuspendPage(tab.url)) return;
+  const stale = (e) => !e.lastSeen || now - e.lastSeen >= LAST_SEEN_REFRESH_MS;
+  const needsTouch = visible.some((t) => current[extractUUIDFromUrl(t.url)] && stale(current[extractUUIDFromUrl(t.url)]))
+    || Object.values(current).some((e) => !e.lastSeen);
+  if (!patches.size && !needsTouch) return;
 
-  const pending = faviconReadyPromises.get(tabId);
-  if (pending) await pending;
+  await mutateSuspended((suspended) => {
+    for (const [uuid, patch] of patches) {
+      if (suspended[uuid]?.greyFavIconUrl) continue;
+      suspended[uuid] = { ...(suspended[uuid] || {}), ...patch };
+    }
+    for (const t of visible) {
+      const e = suspended[extractUUIDFromUrl(t.url)];
+      if (e && stale(e)) e.lastSeen = now;
+    }
+    for (const e of Object.values(suspended)) if (!e.lastSeen) e.lastSeen = now;
+  });
+}
 
-  const fresh = await browser.tabs.get(tabId).catch(() => null);
-  if (!isDiscardable(fresh)) return;
+function runRepair() {
+  return repairSuspendedRecords().catch((err) => {
+    console.warn("[tab-suspender] record repair failed:", err);
+  });
+}
 
-  await browser.tabs.discard(tabId).catch(() => {});
+let repairTimer = null;
 
-  const after = await browser.tabs.get(tabId).catch(() => null);
-  if (after && !after.discarded) {
-    console.warn(`[tab-suspender] discard failed: tab ${tabId}`);
-  }
+function scheduleRepair() {
+  clearTimeout(repairTimer);
+  repairTimer = setTimeout(runRepair, 1500);
 }
 
 async function unsuspendTab(tab) {
@@ -389,6 +507,12 @@ browser.runtime.onMessage.addListener(async (message, sender) => {
     return await unsuspendTab(tab);
   }
 
+  if (action === "repair-record") {
+    if (!sender.tab) return { error: msg("errNoSenderTab") };
+    await repairSuspendedRecords([sender.tab]);
+    return { success: true };
+  }
+
   if (action === "suspend-active") {
     const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
     if (!tab) return { error: msg("errNoActiveTab") };
@@ -422,8 +546,10 @@ browser.runtime.onMessage.addListener(async (message, sender) => {
           favIconUrl: favIconUrl || "",
           suspendedAt: new Date().toISOString(),
           windowId: null,
+          lastSeen: Date.now(),
         };
       });
+      updateGreyFavicon(uuid, favIconUrl || "").catch(() => {});
       await browser.tabs.create({ url: buildSuspendUrl(uuid, url, title, favIconUrl) });
     } else {
       await browser.tabs.create({ url });
@@ -444,8 +570,10 @@ browser.runtime.onMessage.addListener(async (message, sender) => {
             favIconUrl: t.favIconUrl || "",
             suspendedAt: new Date().toISOString(),
             windowId: null,
+            lastSeen: Date.now(),
           };
         });
+        updateGreyFavicon(uuid, t.favIconUrl || "").catch(() => {});
         await browser.tabs.create({ url: buildSuspendUrl(uuid, t.url, t.title, t.favIconUrl || ""), active: false });
       } else {
         await browser.tabs.create({ url: t.url, active: false });
@@ -593,6 +721,20 @@ async function createBackup() {
 
   const filteredTabs = tabSnapshots.filter((t) => !isBlockedUrl(t.url));
 
+  // Suspended tabs in other Zen workspaces are invisible to tabs.query; their records keep them in the backup.
+  const visibleUUIDs = new Set(allTabs.filter((t) => isSuspendPage(t.url)).map((t) => extractUUIDFromUrl(t.url)));
+  for (const [uuid, entry] of Object.entries(suspended)) {
+    if (visibleUUIDs.has(uuid) || isBlockedUrl(entry.originalUrl)) continue;
+    filteredTabs.push({
+      url:       entry.originalUrl,
+      title:     entry.title || entry.originalUrl,
+      favIconUrl: entry.favIconUrl || "",
+      suspended: true,
+      pinned:    false,
+      windowId:  null,
+    });
+  }
+
   const snapshot = {
     timestamp: new Date().toISOString(),
     tabCount:  filteredTabs.length,
@@ -626,10 +768,14 @@ browser.alarms.onAlarm.addListener(async (alarm) => {
   await ensureInitialized();
 
   if (alarm.name === BACKUP_ALARM) {
+    await runRepair();
     await createBackup();
     await detectOrphanedSuspended();
   }
-  if (alarm.name === ORPHAN_STARTUP_ALARM) await detectOrphanedSuspended();
+  if (alarm.name === ORPHAN_STARTUP_ALARM) {
+    await runRepair();
+    await detectOrphanedSuspended();
+  }
   if (alarm.name === AUTO_SUSPEND_ALARM) await autoSuspendCheck();
 });
 
@@ -692,8 +838,10 @@ async function detectOrphanedSuspended() {
   }
 
   const cutoff   = Date.now() - ORPHAN_MIN_AGE_MS;
+  const now      = Date.now();
   const orphaned = Object.entries(suspended).filter(([uuid, entry]) =>
-    !openUUIDs.has(uuid) && new Date(entry.suspendedAt).getTime() < cutoff);
+    !openUUIDs.has(uuid) && new Date(entry.suspendedAt).getTime() < cutoff
+    && entry.lastSeen && now - entry.lastSeen >= ORPHAN_UNSEEN_MS);
   if (orphaned.length === 0) return;
 
   const orphanedTabs = orphaned.filter(([, entry]) => !isBlockedUrl(entry.originalUrl)).map(([, entry]) => ({
@@ -757,7 +905,7 @@ function forgetTab(st, tabId) {
   delete st.lastActive[tabId];
 }
 
-browser.tabs.onActivated.addListener(async ({ tabId }) => {
+browser.tabs.onActivated.addListener(async ({ tabId, windowId }) => {
   await ensureInitialized();
 
   let previousTabId = null;
@@ -771,6 +919,8 @@ browser.tabs.onActivated.addListener(async ({ tabId }) => {
   if (previousTabId !== null && previousTabId !== tabId) {
     discardIfSuspended(previousTabId);
   }
+  // A workspace switch activates a tab and is the first time the extension can see that workspace's tabs.
+  scheduleRepair();
 });
 
 browser.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
@@ -859,12 +1009,15 @@ function ensureInitialized() {
 }
 
 browser.runtime.onInstalled.addListener(async () => {
+  // Runs before any click: loading a suspended page replaces the session icon that a lost record is rebuilt from.
+  runRepair();
   await ensureInitialized();
   await pruneDeadTabState();
   await setupContextMenus();
 });
 
 browser.runtime.onStartup.addListener(async () => {
+  runRepair();
   await ensureInitialized();
   await pruneDeadTabState();
   await setupContextMenus();
