@@ -7,6 +7,7 @@ const AUTO_SUSPEND_ALARM          = "auto-suspend-check";
 const ORPHAN_STARTUP_ALARM        = "orphan-startup-check";
 // A tab that is still navigating can look orphaned, so young records are skipped.
 const ORPHAN_MIN_AGE_MS           = 10 * 60 * 1000;
+const ORPHAN_STARTUP_DELAY_MS     = 60 * 1000;
 const DEFAULT_BACKUP_INTERVAL_MINUTES = 5;
 const MIN_BACKUP_INTERVAL_MINUTES     = 1;
 const MAX_BACKUP_INTERVAL_MINUTES     = 180;
@@ -52,7 +53,8 @@ function urlParamOf(suspendUrl) {
 
 function buildSuspendUrl(uuid, originalUrl, title, favIconUrl) {
   const u  = encodeURIComponent(originalUrl || "");
-  const t  = encodeURIComponent((title || "").slice(0, 400));
+  // encodeURIComponent throws on half an emoji, which slice() can leave behind.
+  const t  = encodeURIComponent((title || "").slice(0, 400).replace(/\p{Surrogate}/gu, ""));
   const ts = encodeURIComponent(new Date().toISOString());
   const favOk = favIconUrl
     && !favIconUrl.startsWith("data:")
@@ -124,6 +126,18 @@ async function setBackups(backups) {
   await browser.storage.local.set({ backups });
 }
 
+// When storage is full, the oldest backups make room for the newest one.
+async function setBackupsThatFit(backups) {
+  for (;;) {
+    try {
+      return await setBackups(backups);
+    } catch (err) {
+      if (backups.length < 2 || !/quota/i.test(err?.message)) throw err;
+      backups.pop();
+    }
+  }
+}
+
 // Serializes read-modify-write on backups so the alarm, the orphan scan and popup deletes cannot overwrite each other.
 let backupsChain = Promise.resolve();
 
@@ -131,7 +145,7 @@ function mutateBackups(fn) {
   const run = backupsChain.then(async () => {
     const backups = await getBackups();
     const result = await fn(backups);
-    await setBackups(backups);
+    await setBackupsThatFit(backups);
     return result;
   });
   backupsChain = run.then(() => {}, () => {});
@@ -245,7 +259,7 @@ const suspendingTabs  = new Set();
 
 function sleep(ms) { return new Promise((resolve) => setTimeout(resolve, ms)); }
 
-async function suspendTab(tab) {
+async function suspendTab(tab, stillWanted) {
   if (!tab || !tab.id) return { error: msg("errInvalidTab") };
   if (isSuspendPage(tab.url)) return { error: msg("errAlreadySuspended") };
   if (isBlockedUrl(tab.url)) return { error: msg("errNotSuspendable") };
@@ -255,21 +269,28 @@ async function suspendTab(tab) {
   if (suspendingTabs.has(tab.id)) return { error: msg("errSuspendInProgress") };
   suspendingTabs.add(tab.id);
   try {
-    return await suspendTabUnguarded(tab);
+    return await suspendTabUnguarded(tab, stillWanted);
   } finally {
     suspendingTabs.delete(tab.id);
   }
 }
 
-async function suspendTabUnguarded(tab) {
+async function suspendTabUnguarded(oldTab, stillWanted) {
   const uuid        = generateUUID();
   const suspendedAt = new Date().toISOString();
 
   // Generate before navigating: once the tab is discarded its page can no longer update the icon.
-  const greyFavIconUrl = await withTimeout(
-    toGreyscaleFavicon(tab.favIconUrl || "", tab.url || ""),
+  let greyFavIconUrl = await withTimeout(
+    toGreyscaleFavicon(oldTab.favIconUrl || "", oldTab.url || ""),
     FAVICON_TIMEOUT_MS
   ).catch(() => "");
+
+  // The tab may have navigated, closed or become unsuitable while the icon was prepared.
+  const tab = await browser.tabs.get(oldTab.id).catch(() => null);
+  if (!tab) return { error: msg("errInvalidTab") };
+  if (isSuspendPage(tab.url)) return { error: msg("errAlreadySuspended") };
+  if (isBlockedUrl(tab.url) || (stillWanted && !(await stillWanted(tab)))) return { error: msg("errNotSuspendable") };
+  if (tab.url !== oldTab.url && tab.favIconUrl !== oldTab.favIconUrl) greyFavIconUrl = "";
 
   try {
     await setSuspendedEntry(uuid, {
@@ -286,7 +307,12 @@ async function suspendTabUnguarded(tab) {
 
   const suspendUrl = buildSuspendUrl(uuid, tab.url, tab.title || tab.url, tab.favIconUrl || "");
   // Discarding is triggered from tabs.onUpdated and sweepSuspendedTabs, a per-call listener can miss the complete event.
-  await browser.tabs.update(tab.id, { url: suspendUrl });
+  try {
+    await browser.tabs.update(tab.id, { url: suspendUrl });
+  } catch (err) {
+    await deleteSuspendedEntry(uuid).catch(() => {});
+    throw err;
+  }
 
   return { success: true, uuid };
 }
@@ -366,6 +392,8 @@ async function rebuildMissingEntry(uuid, t) {
   const greyFavIconUrl = await withTimeout(toGreyscaleFavicon(fav, originalUrl), FAVICON_TIMEOUT_MS).catch(() => "");
   if (!greyFavIconUrl) return false;
   if (await getSuspendedEntry(uuid)) return true;
+  const fresh = await browser.tabs.get(t.id).catch(() => null);
+  if (fresh?.url !== t.url || (restoringUntil.get(t.id) || 0) > Date.now()) return false;
   const ts = params.get("ts") || "";
   await setSuspendedEntry(uuid, {
     originalUrl,
@@ -379,6 +407,9 @@ async function rebuildMissingEntry(uuid, t) {
 }
 
 async function reloadForIcon(tabId) {
+  // The queue can take minutes; a tab restored meanwhile holds a live page that a reload would reset.
+  const now = await browser.tabs.get(tabId).catch(() => null);
+  if (!now || now.active || !isSuspendPage(now.url) || (!now.discarded && now.status !== "unloaded")) return;
   await browser.tabs.reload(tabId).catch(() => {});
   let loaded = false;
   const deadline = Date.now() + ICON_REFRESH_TIMEOUT_MS;
@@ -422,6 +453,29 @@ async function sweepSuspendedTabs() {
   );
 }
 
+async function restoreAsSuspended({ url, title, favIconUrl }, active) {
+  const uuid = generateUUID();
+  const greyFavIconUrl = await withTimeout(toGreyscaleFavicon(favIconUrl || "", url), FAVICON_TIMEOUT_MS).catch(() => "");
+  try {
+    await setSuspendedEntry(uuid, {
+      originalUrl: url,
+      title: title || url,
+      favIconUrl: storableFavIconUrl(favIconUrl),
+      greyFavIconUrl,
+      suspendedAt: new Date().toISOString(),
+      windowId: null,
+    });
+  } catch (err) {
+    console.warn("[tab-suspender] could not write the suspended record:", err);
+  }
+  try {
+    await browser.tabs.create({ url: buildSuspendUrl(uuid, url, title, favIconUrl || ""), active });
+  } catch (err) {
+    await deleteSuspendedEntry(uuid).catch(() => {});
+    throw err;
+  }
+}
+
 async function unsuspendTab(tab) {
   if (!tab || !tab.id) return { error: msg("errInvalidTab") };
   if (!isSuspendPage(tab.url)) return { error: msg("errNotSuspended") };
@@ -429,7 +483,7 @@ async function unsuspendTab(tab) {
   const uuid = extractUUIDFromUrl(tab.url);
   if (!uuid) return { error: msg("errNoId") };
 
-  const entry = await getSuspendedEntry(uuid);
+  const entry = await getSuspendedEntry(uuid).catch(() => undefined);
 
   // The record is not the only source of truth: the suspend URL carries the original address, so a lost record does not lose the tab.
   const originalUrl = entry?.originalUrl || urlParamOf(tab.url);
@@ -443,8 +497,10 @@ async function unsuspendTab(tab) {
   await browser.tabs.update(tab.id, { url: originalUrl });
 
   // Delete after navigating so the record survives a failed navigation.
-  if (!(await uuidInUseElsewhere(uuid, tab.id))) {
-    await deleteSuspendedEntry(uuid);
+  try {
+    if (!(await uuidInUseElsewhere(uuid, tab.id))) await deleteSuspendedEntry(uuid);
+  } catch (err) {
+    console.warn("[tab-suspender] could not remove the suspended record:", err);
   }
 
   return { success: true };
@@ -452,7 +508,8 @@ async function unsuspendTab(tab) {
 
 browser.commands.onCommand.addListener(async (command) => {
   if (command !== "toggle-suspend") return;
-  await ensureInitialized();
+  // Restoring only needs the suspend URL, so broken storage must not stop it.
+  await ensureInitialized().catch(() => {});
 
   const highlighted = await browser.tabs.query({ highlighted: true, currentWindow: true });
   if (!highlighted.length) return;
@@ -476,7 +533,7 @@ browser.commands.onCommand.addListener(async (command) => {
 
 async function handleMessage(message, sender) {
   if (sender.id !== browser.runtime.id) return { error: msg("errUnknownSender") };
-  await ensureInitialized();
+  await ensureInitialized().catch(() => {});
   const { action } = message;
 
   if (action === "unsuspend") {
@@ -507,19 +564,10 @@ async function handleMessage(message, sender) {
   }
 
   if (action === "restore-tab") {
-    const { url, asSuspended, title, favIconUrl } = message;
+    const { url, asSuspended } = message;
     if (isBlockedUrl(url)) return { error: msg("errCannotRestore") };
     if (asSuspended) {
-      const uuid = generateUUID();
-      await setSuspendedEntry(uuid, {
-        originalUrl: url,
-        title: title || url,
-        favIconUrl: storableFavIconUrl(favIconUrl),
-        greyFavIconUrl: await withTimeout(toGreyscaleFavicon(favIconUrl || "", url), FAVICON_TIMEOUT_MS).catch(() => ""),
-        suspendedAt: new Date().toISOString(),
-        windowId: null,
-      });
-      await browser.tabs.create({ url: buildSuspendUrl(uuid, url, title, favIconUrl) });
+      await restoreAsSuspended(message, true);
     } else {
       await browser.tabs.create({ url });
     }
@@ -528,24 +576,21 @@ async function handleMessage(message, sender) {
 
   if (action === "restore-all-backup") {
     const { tabs } = message;
+    let failed = 0;
     for (const t of tabs) {
       if (isBlockedUrl(t.url)) continue;
-      if (t.suspended) {
-        const uuid = generateUUID();
-        await setSuspendedEntry(uuid, {
-          originalUrl: t.url,
-          title: t.title || t.url,
-          favIconUrl: storableFavIconUrl(t.favIconUrl),
-          greyFavIconUrl: await withTimeout(toGreyscaleFavicon(t.favIconUrl || "", t.url), FAVICON_TIMEOUT_MS).catch(() => ""),
-          suspendedAt: new Date().toISOString(),
-          windowId: null,
-        });
-        await browser.tabs.create({ url: buildSuspendUrl(uuid, t.url, t.title, t.favIconUrl || ""), active: false });
-      } else {
-        await browser.tabs.create({ url: t.url, active: false });
+      try {
+        if (t.suspended) {
+          await restoreAsSuspended(t, false);
+        } else {
+          await browser.tabs.create({ url: t.url, active: false });
+        }
+      } catch (err) {
+        failed++;
+        console.warn("[tab-suspender] could not open a tab from the backup:", err);
       }
     }
-    return { success: true };
+    return failed ? { error: msg("errCannotRestore") } : { success: true };
   }
 
   if (action === "delete-backup") {
@@ -754,6 +799,20 @@ async function ensureAutoSuspendAlarm(settings) {
   }
 }
 
+function isIdle(tab, state, threshold) {
+  if (tab.pinned)              return false;
+  // tab.active is live, so every window keeps its own active tab.
+  if (tab.active)              return false;
+  if (tab.audible)             return false;
+  if (tab.discarded)           return false;
+  if (tab.incognito)           return false;
+  if (isSuspendPage(tab.url))  return false;
+  if (isBlockedUrl(tab.url))   return false;
+
+  const lastActive = state.lastActive[tab.id];
+  return lastActive !== undefined && Date.now() - lastActive >= threshold;
+}
+
 async function autoSuspendCheck() {
   const settings = await getAutoSuspendSettings();
   if (!settings.enabled) return;
@@ -762,28 +821,26 @@ async function autoSuspendCheck() {
   const now       = Date.now();
   const allTabs   = await browser.tabs.query({});
 
+  // activeTabId only knows the last window used. Stamping every active tab keeps the idle clock right in the other windows.
+  await mutateTabState((st) => {
+    for (const tab of allTabs) if (tab.active) st.lastActive[tab.id] = now;
+  });
+
   const state = await readTabState();
 
   for (const tab of allTabs) {
-    if (tab.pinned)              continue;
-    // tab.active is live, so every window keeps its own active tab.
-    if (tab.active)              continue;
-    if (tab.audible)             continue;
-    if (tab.discarded)           continue;
-    if (tab.incognito)           continue;
-    if (isSuspendPage(tab.url))  continue;
-    if (isBlockedUrl(tab.url))   continue;
-
-    const lastActive = state.lastActive[tab.id];
-    if (lastActive === undefined) continue;
-
-    if (now - lastActive >= threshold) {
-      await suspendTab(tab).catch((err) => console.warn("[tab-suspender] automatic suspension failed:", err));
-    }
+    if (!isIdle(tab, state, threshold)) continue;
+    // Suspending the tabs before this one takes time, so the tab is checked again right before it is replaced.
+    await suspendTab(tab, async (fresh) => isIdle(fresh, await readTabState(), threshold))
+      .catch((err) => console.warn("[tab-suspender] automatic suspension failed:", err));
   }
 }
 
 async function detectOrphanedSuspended() {
+  // Alarms outlive the browser, so an overdue one can fire while session restore is still adding tabs.
+  const { startedAt } = await readTabState();
+  if (!(Date.now() - startedAt >= ORPHAN_STARTUP_DELAY_MS)) return;
+
   const allTabs = await browser.tabs.query({});
   const suspended = await getAllSuspended();
 
@@ -939,6 +996,7 @@ async function migrateStorage() {
   if (suspended && typeof suspended === "object") {
     const batch = {};
     for (const [uuid, entry] of Object.entries(suspended)) {
+      if (!entry) continue;
       batch[suspendedKey(uuid)] = { ...entry, favIconUrl: storableFavIconUrl(entry.favIconUrl) };
     }
     if (Object.keys(batch).length) await browser.storage.local.set(batch);
@@ -955,7 +1013,8 @@ async function migrateStorage() {
 }
 
 async function initialize() {
-  await migrateStorage();
+  // Retried on the next start. The old blob stays until it has been copied, and the suspend URLs still restore every tab.
+  await migrateStorage().catch((err) => console.warn("[tab-suspender] storage migration failed:", err));
   await ensureBackupAlarm();
 
   const autoSuspendSettings = await getAutoSuspendSettings();
@@ -971,6 +1030,7 @@ async function initialize() {
       if (st.lastActive[tab.id] === undefined) st.lastActive[tab.id] = now;
       if (tab.active && st.activeTabId === null) st.activeTabId = tab.id;
     }
+    st.startedAt ??= now;
   });
 }
 
@@ -1076,7 +1136,7 @@ async function updateToggleMenuTitle(tabId) {
 }
 
 browser.contextMenus.onClicked.addListener(async (info, tab) => {
-  await ensureInitialized();
+  await ensureInitialized().catch(() => {});
   const { menuItemId } = info;
 
   if (menuItemId === "toggle-suspend") {

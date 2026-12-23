@@ -9,7 +9,7 @@ const settle = () => wait(150);
 const oldBlob = () => ({ u1: { originalUrl: 'https://a.example/', title: 'A', greyFavIconUrl: GREY, suspendedAt: '2026-01-01T00:00:00.000Z' } });
 const suspendedTab = () => ({ url: suspendUrl('u1', 'https://a.example/'), active: true, highlighted: true });
 
-test('old data that does not fit twice into storage does not block restoring', { todo: true }, async () => {
+test('old data that does not fit twice into storage does not block restoring', async () => {
   const world = makeWorld([suspendedTab(), { ...suspendedTab(), url: suspendUrl('u2', 'https://b.example/'), windowId: 2, highlighted: false }]);
   world.local.suspended = oldBlob();
   world.fail.set = (o) => Object.keys(o).some((k) => k.startsWith('s:'));
@@ -34,7 +34,7 @@ test('old data is moved later, once there is space', async () => {
   assert.ok(world.alarms['tab-backup']);
 });
 
-test('a broken old record does not stop the others from being moved', { todo: true }, async () => {
+test('a broken old record does not stop the others from being moved', async () => {
   const world = makeWorld([{ url: 'https://front.example/', active: true }]);
   world.local.suspended = { bad: null, ...oldBlob() };
   world.local.backups = [{ timestamp: 't', tabCount: 1, tabs: [{ url: 'https://b.example/', favIconUrl: 'data:x' }] }];
@@ -43,7 +43,7 @@ test('a broken old record does not stop the others from being moved', { todo: tr
   assert.equal(world.local.storageVersion, 2);
 });
 
-test('icon repair after a restart never reloads a tab the user has restored meanwhile', { todo: true }, async () => {
+test('icon repair after a restart never reloads a tab the user has restored meanwhile', async () => {
   const lost = (i) => ({ url: suspendUrl('r' + i, 'https://r.example/' + i), status: 'unloaded', discarded: true });
   const world = makeWorld([{ url: 'https://front.example/', active: true }, ...[1, 2, 3, 4, 5, 6].map(lost)]);
   seedRecords(world, Object.fromEntries([1, 2, 3, 4, 5, 6].map((i) => ['r' + i, { originalUrl: 'https://r.example/' + i, title: 'R', greyFavIconUrl: GREY, suspendedAt: new Date().toISOString() }])));
