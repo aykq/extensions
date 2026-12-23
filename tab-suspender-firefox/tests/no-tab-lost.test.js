@@ -371,7 +371,7 @@ test('restoring a whole backup goes on after a tab that cannot be opened', async
   const { world, sw } = await start([{ url: 'https://front.example/', active: true }]);
   world.fail.create = (p) => /bad/.test(p.url);
   const tabs = ['https://a.example/1', 'https://bad.example/', 'https://a.example/2', 'https://a.example/3']
-    .map((url, i) => ({ url, title: 'T' + i, suspended: i === 2 }));
+    .map((url, i) => ({ url, title: 'T' + i, suspended: i === 1 || i === 2 }));
   const res = await sw.send({ action: 'restore-all-backup', tabs });
   await settle();
   assert.equal(world.created.length, 3);
