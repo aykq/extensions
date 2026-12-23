@@ -102,6 +102,26 @@ test('holding Escape keeps the menu closed until the right button is released', 
   assert.deepEqual([p.did, p.trails()], [[], 0]);
 });
 
+test('a left click during a stroke cancels it and the menu stays closed', async () => {
+  const p = await openTab();
+  p.fire('mousedown', { button: 2, buttons: 2, clientX: 300, clientY: 300 });
+  p.fire('mousemove', { buttons: 2, clientX: 200, clientY: 300 });
+  p.fire('mousedown', { button: 0, buttons: 3, clientX: 200, clientY: 300 });
+  p.fire('mouseup', { button: 2, buttons: 0, clientX: 200, clientY: 300 });
+  assert.equal(p.fire('contextmenu', { button: 2 }).prevented, true);
+  assert.deepEqual(p.did, []);
+});
+
+test('the middle button does not restart a stroke', async () => {
+  const p = await openTab();
+  p.fire('mousedown', { button: 2, buttons: 2, clientX: 300, clientY: 300 });
+  p.fire('mousemove', { buttons: 2, clientX: 250, clientY: 300 });
+  p.fire('mousedown', { button: 1, buttons: 6, clientX: 250, clientY: 300 });
+  p.fire('mousemove', { buttons: 6, clientX: 200, clientY: 300 });
+  p.fire('mouseup', { button: 2, buttons: 4, clientX: 200, clientY: 300 });
+  assert.deepEqual(p.did, ['back']);
+});
+
 test('changed options reach tabs that are already open', async () => {
   const p = await openTab();
   await p.change({ minDistance: 200 });
@@ -145,6 +165,13 @@ test('the tab is closed even when its neighbour cannot be activated', { todo: tr
   const b = background(tabs, true);
   await b.send('closeTabFocusNext', tabs[0]);
   assert.deepEqual(b.did, ['close 1']);
+});
+
+test('the right neighbour is activated whatever order the browser lists the tabs in', async () => {
+  const tabs = [{ id: 3, index: 2, windowId: 1 }, { id: 1, index: 0, windowId: 1 }, { id: 2, index: 1, windowId: 1 }];
+  const b = background(tabs);
+  await b.send('closeTabFocusNext', tabs[2]);
+  assert.deepEqual(b.did, ['activate 3', 'close 2']);
 });
 
 test('each gesture acts on the tab it was drawn in', async () => {
