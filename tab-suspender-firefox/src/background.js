@@ -58,7 +58,8 @@ function urlParamOf(suspendUrl) {
 
 function buildSuspendUrl(uuid, originalUrl, title, favIconUrl) {
   const u  = encodeURIComponent(originalUrl || "");
-  const t  = encodeURIComponent((title || "").slice(0, 400));
+  // encodeURIComponent throws on half an emoji, which slice() can leave behind.
+  const t  = encodeURIComponent((title || "").slice(0, 400).replace(/\p{Surrogate}/gu, ""));
   const ts = encodeURIComponent(new Date().toISOString());
   const favOk = favIconUrl
     && !favIconUrl.startsWith("data:")
@@ -120,13 +121,13 @@ function mutateSuspended(fn) {
   return run;
 }
 
+function deleteSuspendedEntry(uuid) {
+  return mutateSuspended((suspended) => { delete suspended[uuid]; });
+}
+
 async function getBackups() {
   const { backups = [] } = await browser.storage.local.get("backups");
   return backups;
-}
-
-async function setBackups(backups) {
-  await browser.storage.local.set({ backups });
 }
 
 const BACKUP_ICONS_KEY = "backupIcons";
@@ -159,19 +160,28 @@ function trustedGreyIcon(url) {
 async function restoreAsSuspended({ url, title, favIconUrl, greyFavIconUrl }, active) {
   const uuid = generateUUID();
   const grey = trustedGreyIcon(greyFavIconUrl);
-  await mutateSuspended((suspended) => {
-    suspended[uuid] = {
-      originalUrl: url,
-      title: title || url,
-      favIconUrl: favIconUrl || "",
-      greyFavIconUrl: grey,
-      suspendedAt: new Date().toISOString(),
-      windowId: null,
-      lastSeen: Date.now(),
-    };
-  });
+  try {
+    await mutateSuspended((suspended) => {
+      suspended[uuid] = {
+        originalUrl: url,
+        title: title || url,
+        favIconUrl: favIconUrl || "",
+        greyFavIconUrl: grey,
+        suspendedAt: new Date().toISOString(),
+        windowId: null,
+        lastSeen: Date.now(),
+      };
+    });
+  } catch (err) {
+    console.warn("[tab-suspender] could not write the suspended record:", err);
+  }
   if (!grey) updateGreyFavicon(uuid, favIconUrl || "").catch(() => {});
-  await browser.tabs.create({ url: buildSuspendUrl(uuid, url, title, favIconUrl || ""), active });
+  try {
+    await browser.tabs.create({ url: buildSuspendUrl(uuid, url, title, favIconUrl || ""), active });
+  } catch (err) {
+    await deleteSuspendedEntry(uuid).catch(() => {});
+    throw err;
+  }
 }
 
 async function getBackupIcons() {
@@ -199,15 +209,24 @@ function mutateBackups(fn) {
     const backups = await getBackups();
     const result = await fn(backups);
     if (result === false) return result;
-    const icons = await getBackupIcons();
-    const used  = {};
-    for (const b of backups) await packTabIcons(b.tabs, icons, used);
-    await setBackups(backups);
-    const usedIds = Object.keys(used);
-    if (usedIds.length !== Object.keys(icons).length || usedIds.some((id) => !(id in icons))) {
-      await browser.storage.local.set({ [BACKUP_ICONS_KEY]: used });
+    const saved = await getBackupIcons();
+    const icons = { ...saved };
+    for (;;) {
+      const used = {};
+      for (const b of backups) await packTabIcons(b.tabs, icons, used);
+      Object.assign(icons, used);
+      const usedIds = Object.keys(used);
+      const iconsChanged = usedIds.length !== Object.keys(saved).length || usedIds.some((id) => !(id in saved));
+      try {
+        // One write for both keys, a backup must not point at an icon that was not saved.
+        await browser.storage.local.set(iconsChanged ? { backups, [BACKUP_ICONS_KEY]: used } : { backups });
+        return result;
+      } catch (err) {
+        // When storage is full, the oldest backups make room for the newest one.
+        if (backups.length < 2 || !/quota/i.test(err?.message)) throw err;
+        backups.pop();
+      }
     }
-    return result;
   });
   backupsChain = run.then(() => {}, () => {});
   return run;
@@ -344,7 +363,7 @@ function isDiscardable(t) {
   return true;
 }
 
-async function suspendTab(tab) {
+async function suspendTab(tab, stillWanted) {
   if (!tab || !tab.id) return { error: msg("errInvalidTab") };
   if (isSuspendPage(tab.url)) return { error: msg("errAlreadySuspended") };
   if (isBlockedUrl(tab.url)) return { error: msg("errNotSuspendable") };
@@ -354,33 +373,49 @@ async function suspendTab(tab) {
   if (suspendingTabs.has(tab.id)) return { error: msg("errSuspendInProgress") };
   suspendingTabs.add(tab.id);
   try {
-    return await suspendTabUnguarded(tab);
+    return await suspendTabUnguarded(tab, stillWanted);
   } finally {
     suspendingTabs.delete(tab.id);
   }
 }
 
-async function suspendTabUnguarded(tab) {
+async function suspendTabUnguarded(oldTab, stillWanted) {
   const uuid        = generateUUID();
   const suspendedAt = new Date().toISOString();
 
   // Generate before navigating: the page reads the icon from the record on its first render, and a discarded page can no longer update it.
-  const greyFavIconUrl = await withTimeout(toGreyscaleFavicon(tab.favIconUrl || ""), FAVICON_TIMEOUT_MS);
+  let greyFavIconUrl = await withTimeout(toGreyscaleFavicon(oldTab.favIconUrl || ""), FAVICON_TIMEOUT_MS);
 
-  await mutateSuspended((suspended) => {
-    suspended[uuid] = {
-      originalUrl: tab.url,
-      title: tab.title || tab.url,
-      favIconUrl: tab.favIconUrl || "",
-      greyFavIconUrl,
-      suspendedAt,
-      windowId: tab.windowId,
-      lastSeen: Date.now(),
-    };
-  });
+  // The tab may have navigated, closed or become unsuitable while the icon was prepared.
+  const tab = await browser.tabs.get(oldTab.id).catch(() => null);
+  if (!tab) return { error: msg("errInvalidTab") };
+  if (isSuspendPage(tab.url)) return { error: msg("errAlreadySuspended") };
+  if (isBlockedUrl(tab.url) || (stillWanted && !(await stillWanted(tab)))) return { error: msg("errNotSuspendable") };
+  if (tab.url !== oldTab.url && tab.favIconUrl !== oldTab.favIconUrl) greyFavIconUrl = "";
+
+  try {
+    await mutateSuspended((suspended) => {
+      suspended[uuid] = {
+        originalUrl: tab.url,
+        title: tab.title || tab.url,
+        favIconUrl: tab.favIconUrl || "",
+        greyFavIconUrl,
+        suspendedAt,
+        windowId: tab.windowId,
+        lastSeen: Date.now(),
+      };
+    });
+  } catch (err) {
+    console.warn("[tab-suspender] could not write the suspended record:", err);
+  }
 
   const suspendUrl = buildSuspendUrl(uuid, tab.url, tab.title || tab.url, tab.favIconUrl || "");
-  await browser.tabs.update(tab.id, { url: suspendUrl });
+  try {
+    await browser.tabs.update(tab.id, { url: suspendUrl });
+  } catch (err) {
+    await deleteSuspendedEntry(uuid).catch(() => {});
+    throw err;
+  }
 
   waitForTabToLoad(tab.id, suspendUrl, () => discardIfSuspended(tab.id));
 
@@ -492,9 +527,14 @@ async function repairSuspendedRecords(tabs) {
     || Object.values(current).some((e) => !e.lastSeen);
   if (!patches.size && !needsTouch) return;
 
+  // Making the icons takes time; a record must not come back for a tab that was restored or closed meanwhile.
+  const open = (await browser.tabs.query({})).filter((t) => isSuspendPage(t.url));
+  const stillSuspended = (uuid) => open.some((t) =>
+    extractUUIDFromUrl(t.url) === uuid && (restoringUntil.get(t.id) || 0) <= Date.now());
+
   await mutateSuspended((suspended) => {
     for (const [uuid, patch] of patches) {
-      if (suspended[uuid]?.greyFavIconUrl) continue;
+      if (suspended[uuid]?.greyFavIconUrl || !stillSuspended(uuid)) continue;
       suspended[uuid] = { ...(suspended[uuid] || {}), ...patch };
     }
     for (const t of visible) {
@@ -525,7 +565,9 @@ async function unsuspendTab(tab) {
   const uuid = extractUUIDFromUrl(tab.url);
   if (!uuid) return { error: msg("errNoId") };
 
-  const entry = await mutateSuspended((suspended) => suspended[uuid]);
+  // Waits for queued writes but writes nothing itself, a full disk must not stop a restore.
+  await suspendedChain;
+  const entry = (await getSuspended().catch(() => ({})))[uuid];
 
   // The record is not the only source of truth: the suspend URL carries the original address, so a lost record does not lose the tab.
   const originalUrl = entry?.originalUrl || urlParamOf(tab.url);
@@ -538,8 +580,10 @@ async function unsuspendTab(tab) {
   restoringUntil.set(tab.id, Date.now() + RESTORE_GUARD_MS);
   await browser.tabs.update(tab.id, { url: originalUrl });
 
-  if (!(await uuidInUseElsewhere(uuid, tab.id))) {
-    await mutateSuspended((suspended) => { delete suspended[uuid]; });
+  try {
+    if (!(await uuidInUseElsewhere(uuid, tab.id))) await deleteSuspendedEntry(uuid);
+  } catch (err) {
+    console.warn("[tab-suspender] could not remove the suspended record:", err);
   }
 
   return { success: true };
@@ -618,15 +662,21 @@ browser.runtime.onMessage.addListener(async (message, sender) => {
 
   if (action === "restore-all-backup") {
     const { tabs } = message;
+    let failed = 0;
     for (const t of tabs) {
       if (isBlockedUrl(t.url)) continue;
-      if (t.suspended) {
-        await restoreAsSuspended(t, false);
-      } else {
-        await browser.tabs.create({ url: t.url, active: false });
+      try {
+        if (t.suspended) {
+          await restoreAsSuspended(t, false);
+        } else {
+          await browser.tabs.create({ url: t.url, active: false });
+        }
+      } catch (err) {
+        failed++;
+        console.warn("[tab-suspender] could not open a tab from the backup:", err);
       }
     }
-    return { success: true };
+    return failed ? { error: msg("errCannotRestore") } : { success: true };
   }
 
   if (action === "delete-backup") {
@@ -852,6 +902,20 @@ async function ensureAutoSuspendAlarm(settings) {
   }
 }
 
+function isIdle(tab, state, threshold) {
+  if (tab.pinned)              return false;
+  // tab.active is live, so every window keeps its own active tab.
+  if (tab.active)              return false;
+  if (tab.audible)             return false;
+  if (tab.discarded)           return false;
+  if (tab.incognito)           return false;
+  if (isSuspendPage(tab.url))  return false;
+  if (isBlockedUrl(tab.url))   return false;
+
+  const lastActive = state.lastActive[tab.id];
+  return lastActive !== undefined && Date.now() - lastActive >= threshold;
+}
+
 async function autoSuspendCheck() {
   const settings = await getAutoSuspendSettings();
   if (!settings.enabled) return;
@@ -859,24 +923,18 @@ async function autoSuspendCheck() {
   const threshold = settings.thresholdMinutes * 60 * 1000;
   const now       = Date.now();
   const allTabs   = await browser.tabs.query({});
+
+  // activeTabId only knows the last window used. Stamping every active tab keeps the idle clock right in the other windows.
+  await mutateTabState((st) => {
+    for (const tab of allTabs) if (tab.active) st.lastActive[tab.id] = now;
+  });
   const state     = await readTabState();
 
   for (const tab of allTabs) {
-    if (tab.pinned)              continue;
-    // tab.active is live, so every window keeps its own active tab.
-    if (tab.active)              continue;
-    if (tab.audible)             continue;
-    if (tab.discarded)           continue;
-    if (tab.incognito)           continue;
-    if (isSuspendPage(tab.url))  continue;
-    if (isBlockedUrl(tab.url))   continue;
-
-    const lastActive = state.lastActive[tab.id];
-    if (lastActive === undefined) continue;
-
-    if (now - lastActive >= threshold) {
-      await suspendTab(tab).catch((err) => console.warn("[tab-suspender] automatic suspension failed:", err));
-    }
+    if (!isIdle(tab, state, threshold)) continue;
+    // Suspending the tabs before this one takes time, so the tab is checked again right before it is replaced.
+    await suspendTab(tab, async (fresh) => isIdle(fresh, await readTabState(), threshold))
+      .catch((err) => console.warn("[tab-suspender] automatic suspension failed:", err));
   }
 }
 
@@ -961,12 +1019,12 @@ function forgetTab(st, tabId) {
   delete st.lastActive[tabId];
 }
 
-browser.tabs.onActivated.addListener(async ({ tabId, windowId }) => {
+browser.tabs.onActivated.addListener(async ({ tabId, previousTabId = null }) => {
   await ensureInitialized();
 
-  let previousTabId = null;
   await mutateTabState((st) => {
-    previousTabId = st.activeTabId;
+    // Firefox names the tab left in this window; activeTabId may belong to another window.
+    previousTabId ??= st.activeTabId;
     st.activeTabId = tabId;
     st.lastActive[tabId] = Date.now();
     if (previousTabId !== null && previousTabId !== tabId) st.lastActive[previousTabId] = Date.now();

@@ -66,7 +66,7 @@ test('60 tabs suspended at once all come back', async () => {
   assert.deepEqual(records(world), {});
 });
 
-test('a tab that navigates while its icon is prepared keeps the new address', { todo: true }, async () => {
+test('a tab that navigates while its icon is prepared keeps the new address', async () => {
   const { world, sw } = await start([{ url: 'https://a.example/old', title: 'Old', active: true, highlighted: true, favIconUrl: 'https://a.example/f.ico' }]);
   world.onFetch = () => Object.assign(tabOf(world, 1), { url: 'https://a.example/new', title: 'New' });
   await sw.shortcut();
@@ -76,7 +76,7 @@ test('a tab that navigates while its icon is prepared keeps the new address', { 
   assert.equal(Object.values(records(world))[0].originalUrl, 'https://a.example/new');
 });
 
-test('a tab that moves to a page that cannot be suspended is left alone', { todo: true }, async () => {
+test('a tab that moves to a page that cannot be suspended is left alone', async () => {
   const { world, sw } = await start([{ url: 'https://a.example/', active: true, highlighted: true, favIconUrl: 'https://a.example/f.ico' }]);
   world.onFetch = () => { tabOf(world, 1).url = 'about:config'; };
   await sw.shortcut();
@@ -88,7 +88,7 @@ test('a tab that moves to a page that cannot be suspended is left alone', { todo
 for (const [what, change] of [
   ['opened by the user', { active: true }], ['playing audio', { audible: true }], ['pinned', { pinned: true }],
 ]) {
-  test(`automatic suspension skips a tab that is ${what} while others are being suspended`, { todo: true }, async () => {
+  test(`automatic suspension skips a tab that is ${what} while others are being suspended`, async () => {
     const { world, sw } = await startIdle([
       { url: 'https://front.example/', active: true },
       { url: 'https://first.example/', favIconUrl: 'https://first.example/f.ico' },
@@ -105,6 +105,24 @@ for (const [what, change] of [
     assert.equal(Object.keys(records(world)).length, 1);
   });
 }
+
+test('automatic suspension skips a tab that was visited while others were being suspended', async () => {
+  const { world, sw } = await startIdle([
+    { url: 'https://front.example/', active: true },
+    { url: 'https://first.example/', favIconUrl: 'https://first.example/f.ico' }, { url: 'https://second.example/' },
+  ]);
+  world.onFetch = async () => { world.onFetch = null; await sw.activate(3); await sw.activate(1); };
+  await sw.alarm('auto-suspend-check');
+  await settle();
+  assert.deepEqual(world.updates.map((u) => u.id), [2]);
+});
+
+test('a tab that moves to another site does not keep the icon of the first one', async () => {
+  const { world, sw } = await start([{ url: 'https://a.example/', active: true, favIconUrl: 'https://a.example/f.ico' }]);
+  world.onFetch = () => { world.onFetch = () => { throw new Error('offline'); }; Object.assign(tabOf(world, 1), { url: 'https://b.example/', favIconUrl: 'https://b.example/f.ico' }); };
+  await sw.send({ action: 'suspend-active' });
+  assert.deepEqual(Object.values(records(world)).map((r) => [r.originalUrl, r.greyFavIconUrl]), [['https://b.example/', '']]);
+});
 
 test('automatic suspension skips pinned, audible, active, private, discarded and non-web tabs', async () => {
   const { world, sw } = await startIdle([
@@ -134,7 +152,7 @@ test('automatic suspension waits for the chosen time and does nothing when turne
   assert.deepEqual([early.world.updates, off.world.updates], [[], []]);
 });
 
-test('leaving a tab in a second window restarts its idle clock', { todo: true }, async () => {
+test('leaving a tab in a second window restarts its idle clock', async () => {
   const { world, sw } = await startIdle([
     { url: 'https://w1.example/', active: true },
     { url: 'https://w2-used-for-long.example/', windowId: 2, active: true },
@@ -158,7 +176,7 @@ test('leaving a tab in a second window restarts its idle clock', { todo: true },
   assert.deepEqual(world.updates.filter((u) => u.id === 2), []);
 });
 
-test('a tab closed while its icon is prepared leaves no record behind', { todo: true }, async () => {
+test('a tab closed while its icon is prepared leaves no record behind', async () => {
   const { world, sw } = await start([
     { url: 'https://front.example/', active: true },
     { url: 'https://a.example/', highlighted: true, favIconUrl: 'https://a.example/f.ico' },
@@ -169,7 +187,7 @@ test('a tab closed while its icon is prepared leaves no record behind', { todo: 
   assert.deepEqual(records(world), {});
 });
 
-test('when the browser refuses the navigation the tab stays and no record is left', { todo: true }, async () => {
+test('when the browser refuses the navigation the tab stays and no record is left', async () => {
   const { world, sw } = await start([{ url: 'https://a.example/', active: true }]);
   world.fail.update = () => true;
   const res = await sw.send({ action: 'suspend-active' });
@@ -179,7 +197,7 @@ test('when the browser refuses the navigation the tab stays and no record is lef
   assert.deepEqual(records(world), {});
 });
 
-test('a tab is still suspended, with its address, when the record cannot be written', { todo: !CHROMIUM }, async () => {
+test('a tab is still suspended, with its address, when the record cannot be written', async () => {
   const { world, sw } = await start([{ url: 'https://a.example/x', title: 'X', active: true }]);
   world.fail.set = () => quotaError();
   const res = await sw.send({ action: 'suspend-active' });
@@ -192,7 +210,7 @@ test('a tab is still suspended, with its address, when the record cannot be writ
 });
 
 for (const [what, title] of [['cut in half', 'a'.repeat(399) + '\u{1F600} end'], ['already broken', 'half \uD83D emoji']]) {
-  test(`a title with an emoji that is ${what} does not stop suspending`, { todo: true }, async () => {
+  test(`a title with an emoji that is ${what} does not stop suspending`, async () => {
     const { world, sw } = await start([{ url: 'https://a.example/', title, active: true }]);
     const res = await sw.send({ action: 'suspend-active' });
     await settle();
@@ -209,7 +227,7 @@ test('a whole emoji stays in the title', async () => {
   assert.equal(param(tabOf(world, 1).url, 't'), 'Hi \u{1F600}');
 });
 
-test('a full disk does not stop the shortcut from restoring a tab', { todo: !CHROMIUM }, async () => {
+test('a full disk does not stop the shortcut from restoring a tab', async () => {
   const { world, sw } = await start([{ url: suspendUrl('u1', 'https://a.example/'), active: true, highlighted: true }],
     (w) => seedRecords(w, { u1: record('https://a.example/') }));
   world.fail.set = () => quotaError();
@@ -218,7 +236,7 @@ test('a full disk does not stop the shortcut from restoring a tab', { todo: !CHR
   assert.equal(tabOf(world, 1).url, 'https://a.example/');
 });
 
-test('an unreadable record does not stop a restore', { todo: true }, async () => {
+test('an unreadable record does not stop a restore', async () => {
   const { world, sw } = await start([{ url: suspendUrl('u1', 'https://a.example/'), active: true, highlighted: true }],
     (w) => seedRecords(w, { u1: record('https://a.example/') }));
   world.fail.get = (k) => k && touchesRecords(k);
@@ -227,7 +245,7 @@ test('an unreadable record does not stop a restore', { todo: true }, async () =>
   assert.equal(tabOf(world, 1).url, 'https://a.example/');
 });
 
-test('a restore succeeds even when the old record cannot be removed', { todo: true }, async () => {
+test('a restore succeeds even when the old record cannot be removed', async () => {
   const { world, sw } = await start([{ url: suspendUrl('u1', 'https://a.example/'), active: true }],
     (w) => seedRecords(w, { u1: record('https://a.example/') }));
   world.fail.remove = () => true;
@@ -259,7 +277,7 @@ test('a suspended tab whose record was deleted restores and is backed up from it
   assert.equal(tabOf(world, 1).url, 'https://a.example/x');
 });
 
-test('storage that cannot be read at all does not stop a restore after a background restart', { todo: true }, async () => {
+test('storage that cannot be read at all does not stop a restore after a background restart', async () => {
   const { world } = await start([{ url: suspendUrl('u1', 'https://a.example/'), active: true, highlighted: true }]);
   world.fail.get = () => true;
   await restartWorker(world).shortcut();
@@ -301,7 +319,7 @@ test('suspended tabs survive a background restart and a browser restart', async 
   assert.deepEqual(urls(world.tabs).sort(), ['https://a.example/1', 'https://a.example/2', 'https://front.example/']);
 });
 
-test('an overdue backup alarm during session restore does not delete records', { todo: CHROMIUM }, async () => {
+test('an overdue backup alarm during session restore does not delete records', async () => {
   const world = makeWorld([{ url: suspendUrl('u1', 'https://a.example/') }]);
   seedRecords(world, { u1: record('https://a.example/') });
   const late = world.tabs;
@@ -349,7 +367,7 @@ test('closing a tab deletes its record, closing a window keeps it', async () => 
   assert.deepEqual(Object.keys(records(world)), ['u2']);
 });
 
-test('restoring a whole backup goes on after a tab that cannot be opened', { todo: true }, async () => {
+test('restoring a whole backup goes on after a tab that cannot be opened', async () => {
   const { world, sw } = await start([{ url: 'https://front.example/', active: true }]);
   world.fail.create = (p) => /bad/.test(p.url);
   const tabs = ['https://a.example/1', 'https://bad.example/', 'https://a.example/2', 'https://a.example/3']
@@ -362,7 +380,7 @@ test('restoring a whole backup goes on after a tab that cannot be opened', { tod
   assert.equal(Object.keys(records(world)).length, 1);
 });
 
-test('restoring from a backup opens the tabs even when storage is full', { todo: true }, async () => {
+test('restoring from a backup opens the tabs even when storage is full', async () => {
   const { world, sw } = await start([{ url: 'https://front.example/', active: true }]);
   world.fail.set = () => quotaError();
   const all = await sw.send({ action: 'restore-all-backup', tabs: [
@@ -384,7 +402,7 @@ test('restoring a whole backup skips addresses that are not web pages and opens 
   assert.equal(param(world.created[1].url, 't'), 'Two');
 });
 
-test('when storage is full a new backup replaces the oldest ones', { todo: true }, async () => {
+test('when storage is full a new backup replaces the oldest ones', async () => {
   const old = (n) => ({ timestamp: '2026-01-0' + n, tabCount: 1, tabs: [{ url: 'https://old.example/' + n, title: 'x', suspended: false }] });
   const { world, sw } = await start([{ url: 'https://now.example/', active: true }], (w) => { w.local.backups = [old(4), old(3), old(2), old(1)]; });
   world.fail.set = (o) => (o.backups && o.backups.length > 3 ? quotaError() : null);
@@ -435,7 +453,7 @@ test('a second shortcut press while suspending does not create a second record',
   assert.equal(world.updates.length, 1);
 });
 
-test('restoring a tab while its icon is being made again leaves no record behind', { todo: true }, async () => {
+test('restoring a tab while its icon is being made again leaves no record behind', async () => {
   const { world, sw } = await start([{ url: 'https://front.example/', active: true }]);
   world.tabs.push({ ...tabOf(world, 1), id: 2, active: false, discarded: true, status: 'unloaded', favIconUrl: PAUSE_ICON,
     url: suspendUrl('u1', 'https://a.example/', 'A', '&fav=' + encodeURIComponent('https://a.example/f.ico')) });
