@@ -91,8 +91,8 @@ async function doUnsuspend() {
 
   try {
     const res = await browser.runtime.sendMessage({ action: "unsuspend" });
-    // If the background answered, it owns the navigation; running the fallback too would race two navigations.
-    if (res) return;
+    // If the background succeeded, it owns the navigation; running the fallback too would race two navigations.
+    if (res && !res.error) return;
   } catch (_) {  }
 
   const params      = new URLSearchParams(window.location.search);

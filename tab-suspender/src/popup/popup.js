@@ -10,7 +10,7 @@ async function send(message) {
     return await browser.runtime.sendMessage(message);
   } catch (err) {
     console.error("[Popup] sendMessage failed:", err);
-    return null;
+    return { error: String(err?.message || err) };
   }
 }
 
@@ -46,7 +46,7 @@ function showView(id) {
 
 async function loadStats() {
   const res = await send({ action: "get-stats" });
-  if (!res) return;
+  if (!res || res.error) return;
   document.getElementById("stat-total").textContent     = res.totalTabs;
   document.getElementById("stat-active").textContent    = res.activeTabs;
   document.getElementById("stat-suspended").textContent = res.suspendedCount;
@@ -111,7 +111,8 @@ function renderBackupList() {
 
     item.querySelector(".btn-delete").addEventListener("click", async (e) => {
       e.stopPropagation();
-      await send({ action: "delete-backup", timestamp: backup.timestamp });
+      const res = await send({ action: "delete-backup", timestamp: backup.timestamp });
+      if (res?.error) { showToast(res.error); return; }
       backupsCache.splice(index, 1);
       renderBackupList();
       showToast(msg("toastBackupDeleted"));
@@ -188,14 +189,14 @@ function renderDetailTabs(tabs) {
     openBtn.title = msg("titleOpen");
     openBtn.innerHTML = OPEN_ICON_SVG;
     openBtn.addEventListener("click", async () => {
-      await send({
+      const res = await send({
         action: "restore-tab",
         url: tab.url,
         title: tab.title,
         favIconUrl: tab.favIconUrl,
         asSuspended: tab.suspended,
       });
-      showToast(msg("toastTabOpened"));
+      showToast(res?.error || msg("toastTabOpened"));
     });
     badges.append(openBtn);
 
@@ -305,7 +306,7 @@ async function exportAllTabs(format) {
 
 async function loadAutoSuspendSettings() {
   const res = await send({ action: "get-auto-suspend-settings" });
-  if (!res) return;
+  if (!res || res.error) return;
   const { enabled, thresholdMinutes } = res.settings;
 
   const toggle       = document.getElementById("auto-suspend-toggle");
@@ -330,7 +331,7 @@ function setBackupIntervalText(minutes) {
 
 async function loadBackupSettings() {
   const res = await send({ action: "get-backup-settings" });
-  if (!res) return;
+  if (!res || res.error) return;
   document.getElementById("backup-interval").value = res.backupIntervalMinutes;
   setBackupIntervalText(res.backupIntervalMinutes);
 }
@@ -339,14 +340,16 @@ async function saveBackupSettings() {
   const input   = document.getElementById("backup-interval");
   const minutes = parseInt(input.value);
   const res = await send({ action: "set-backup-settings", backupIntervalMinutes: minutes });
-  if (!res) return;
+  if (!res || res.error) return;
   input.value = res.backupIntervalMinutes;
   setBackupIntervalText(res.backupIntervalMinutes);
 }
 
 document.getElementById("btn-unsuspend-all").addEventListener("click", async () => {
   const res = await send({ action: "unsuspend-all" });
-  if (res?.count === 0) {
+  if (res?.error) {
+    showToast(res.error);
+  } else if (res?.count === 0) {
     showToast(msg("toastNoSuspended"));
   } else {
     showToast(msg("toastTabsRestored", res?.count || 0));
@@ -365,9 +368,9 @@ document.getElementById("btn-suspend-active").addEventListener("click", async ()
 });
 
 document.getElementById("btn-backup-now").addEventListener("click", async () => {
-  await send({ action: "create-backup-now" });
+  const res = await send({ action: "create-backup-now" });
   await loadBackups();
-  showToast(msg("toastBackupTaken"));
+  showToast(res?.error || msg("toastBackupTaken"));
 });
 
 document.getElementById("btn-back").addEventListener("click", () => {
@@ -383,8 +386,8 @@ document.getElementById("btn-restore-all").addEventListener("click", async () =>
   const confirmed = confirm(msg("confirmRestoreAll", backup.tabCount));
   if (!confirmed) return;
 
-  await send({ action: "restore-all-backup", tabs: backup.tabs });
-  showToast(msg("toastAllTabsOpened"));
+  const res = await send({ action: "restore-all-backup", tabs: backup.tabs });
+  showToast(res?.error || msg("toastAllTabsOpened"));
 });
 
 document.getElementById("btn-export-txt").addEventListener("click", () => {

@@ -52,7 +52,7 @@ test('Restore opens the address by itself when the background does not answer', 
   }
 });
 
-test('Restore opens the address by itself when the background answers with an error', { todo: true }, async () => {
+test('Restore opens the address by itself when the background answers with an error', async () => {
   const p = await page({ answer: () => ({ error: 'storage broken' }) });
   await p.$('btn-unsuspend').fire('click');
   assert.equal(p.location.href, ADDRESS);
@@ -145,19 +145,19 @@ test('exports contain every address, title and state', async () => {
 });
 
 for (const [how, failure] of FAILURES) {
-  test(`"Back Up Now" does not claim success after ${how}`, { todo: true }, async () => {
+  test(`"Back Up Now" does not claim success after ${how}`, async () => {
     const p = await popup({ 'create-backup-now': failure });
     await p.$('btn-backup-now').fire('click');
     assert.equal(p.toast(), 'Disk full');
   });
 
-  test(`"Suspend" does not claim success after ${how}`, { todo: failure instanceof Error }, async () => {
+  test(`"Suspend" does not claim success after ${how}`, async () => {
     const p = await popup({ 'suspend-active': failure });
     await p.$('btn-suspend-active').fire('click');
     assert.equal(p.toast(), 'Disk full');
   });
 
-  test(`opening tabs from a backup does not claim success after ${how}`, { todo: true }, async () => {
+  test(`opening tabs from a backup does not claim success after ${how}`, async () => {
     const p = await popup({ 'restore-all-backup': failure, 'restore-tab': failure });
     await p.$('backup-list').children[0].fire('click');
     await p.$('btn-restore-all').fire('click');
@@ -167,7 +167,7 @@ for (const [how, failure] of FAILURES) {
     assert.equal(p.toast(), 'Disk full');
   });
 
-  test(`a backup stays in the list after ${how} to deleting it`, { todo: true }, async () => {
+  test(`a backup stays in the list after ${how} to deleting it`, async () => {
     const p = await popup({ 'delete-backup': failure });
     const row = p.$('backup-list').children[0];
     await row.querySelector('.btn-delete').fire('click');
@@ -175,7 +175,7 @@ for (const [how, failure] of FAILURES) {
     assert.equal(p.$('backup-list').children.length, 1);
   });
 
-  test(`the popup opens after ${how} to every request`, { todo: !(failure instanceof Error) }, async () => {
+  test(`the popup opens after ${how} to every request`, async () => {
     const p = await openPage('popup/popup.js', { answer: () => { if (failure instanceof Error) throw failure; return failure; } });
     await wait(10);
     assert.deepEqual([p.$('stat-total').textContent, p.$('backup-interval').value], ['', '']);
