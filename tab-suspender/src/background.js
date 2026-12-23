@@ -107,7 +107,7 @@ async function getAllSuspended() {
   const all = await browser.storage.local.get(null);
   const out = {};
   for (const [key, value] of Object.entries(all)) {
-    if (key.startsWith(SUSPENDED_PREFIX)) out[key.slice(SUSPENDED_PREFIX.length)] = value;
+    if (value && key.startsWith(SUSPENDED_PREFIX)) out[key.slice(SUSPENDED_PREFIX.length)] = value;
   }
   return out;
 }

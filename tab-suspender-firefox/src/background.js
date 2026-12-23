@@ -99,7 +99,7 @@ function formatTimestamp(isoString) {
 
 async function getSuspended() {
   const { suspended = {} } = await browser.storage.local.get("suspended");
-  return suspended;
+  return Object.fromEntries(Object.entries(suspended).filter(([, entry]) => entry));
 }
 
 async function setSuspended(suspended) {
@@ -921,13 +921,7 @@ async function autoSuspendCheck() {
   if (!settings.enabled) return;
 
   const threshold = settings.thresholdMinutes * 60 * 1000;
-  const now       = Date.now();
   const allTabs   = await browser.tabs.query({});
-
-  // activeTabId only knows the last window used. Stamping every active tab keeps the idle clock right in the other windows.
-  await mutateTabState((st) => {
-    for (const tab of allTabs) if (tab.active) st.lastActive[tab.id] = now;
-  });
   const state     = await readTabState();
 
   for (const tab of allTabs) {

@@ -347,6 +347,17 @@ test('records without a tab become a leftover backup, and stay if that backup ca
   assert.deepEqual(left.tabs.map((t) => [t.url, t.title, t.suspended]), [['https://lost.example/', 'Title of https://lost.example/', true]]);
 });
 
+test('one damaged record does not stop backups or the leftover scan', async () => {
+  const { world, sw } = await start([{ url: 'https://front.example/', active: true }],
+    (w) => seedRecords(w, { bad: null, gone: record('https://lost.example/', { lastSeen: Date.now() - 40 * 24 * 60 * MINUTE }) }));
+  world.skew = 5 * MINUTE;
+  const res = await sw.send({ action: 'create-backup-now' });
+  assert.equal(res.success, true);
+  await sw.alarm('orphan-startup-check');
+  await settle();
+  assert.ok(world.local.backups.some((b) => b.isOrphanedSession && b.tabs[0].url === 'https://lost.example/'));
+});
+
 test('a freshly suspended record is not treated as a leftover', async () => {
   const fresh = record('https://new.example/', { suspendedAt: new Date().toISOString(), lastSeen: Date.now() - 40 * 24 * 60 * MINUTE });
   const { world, sw } = await start([{ url: 'https://front.example/', active: true }], (w) => seedRecords(w, { fresh }));
@@ -369,7 +380,7 @@ test('closing a tab deletes its record, closing a window keeps it', async () => 
 
 test('restoring a whole backup goes on after a tab that cannot be opened', async () => {
   const { world, sw } = await start([{ url: 'https://front.example/', active: true }]);
-  world.fail.create = (p) => /bad/.test(p.url);
+  world.fail.create = (p) => /bad\.example/.test(p.url);
   const tabs = ['https://a.example/1', 'https://bad.example/', 'https://a.example/2', 'https://a.example/3']
     .map((url, i) => ({ url, title: 'T' + i, suspended: i === 1 || i === 2 }));
   const res = await sw.send({ action: 'restore-all-backup', tabs });
