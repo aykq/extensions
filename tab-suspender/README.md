@@ -56,7 +56,7 @@ The idle clock starts when you switch away from a tab, so a tab you used for hou
 
 The extension keeps snapshots of everything you have open, so a crash or an accidental window close does not cost you your tabs.
 
-- A snapshot is taken every 5 minutes by default. The interval can be set from 1 to 180 minutes. The newest 20 snapshots are kept.
+- A snapshot is taken every 15 minutes by default. The interval can be set from 1 to 180 minutes. The newest 20 snapshots are kept.
 - A snapshot lists each tab's URL, title, whether it was suspended, whether it was pinned and its window. Suspended tabs are recorded with their original address, not the placeholder.
 - The popup lists snapshots with the time, the tab count and how many were suspended. Open one to see every tab. From there you can open a single tab, restore the whole snapshot (after a confirmation), export it, or delete it.
 - Restoring a snapshot opens every tab as a new background tab. Tabs that were suspended come back suspended.

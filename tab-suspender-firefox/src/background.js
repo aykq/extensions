@@ -9,7 +9,7 @@ const ORPHAN_MIN_AGE_MS           = 10 * 60 * 1000;
 // Zen lists only the active workspace's tabs, so a record is orphaned only after its tab has been unseen for this long.
 const ORPHAN_UNSEEN_MS            = 30 * 24 * 60 * 60 * 1000;
 const LAST_SEEN_REFRESH_MS        = 24 * 60 * 60 * 1000;
-const DEFAULT_BACKUP_INTERVAL_MINUTES = 5;
+const DEFAULT_BACKUP_INTERVAL_MINUTES = 15;
 const MIN_BACKUP_INTERVAL_MINUTES     = 1;
 const MAX_BACKUP_INTERVAL_MINUTES     = 180;
 const AUTO_SUSPEND_CHECK_INTERVAL = 1;

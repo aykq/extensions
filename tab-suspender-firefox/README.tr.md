@@ -56,7 +56,7 @@ Hareketsizlik sayacı sekmeden ayrıldığın anda başlar. Saatlerce kullandı�
 
 Eklenti açık olan her şeyin anlık görüntüsünü tutar, böylece bir çökme ya da yanlışlıkla kapatılan pencere sekmelerini kaybettirmez.
 
-- Varsayılan olarak 5 dakikada bir görüntü alınır. Aralık 1 ile 180 dakika arasında ayarlanabilir. En yeni 20 görüntü saklanır.
+- Varsayılan olarak 15 dakikada bir görüntü alınır. Aralık 1 ile 180 dakika arasında ayarlanabilir. En yeni 20 görüntü saklanır.
 - Görüntü her sekmenin URL'sini, başlığını, favicon adresini, askıda olup olmadığını, sabitli olup olmadığını ve penceresini listeler. Askıdaki sekmeler bekleme sayfasının değil, özgün adresleriyle kaydedilir.
 - Popup görüntüleri zaman, sekme sayısı ve kaç tanesinin askıda olduğuyla listeler. Birini açınca her sekmeyi görürsün. Oradan tek bir sekmeyi açabilir, görüntünün tamamını (onay sorusundan sonra) geri yükleyebilir, dışa aktarabilir veya silebilirsin.
 - Bir görüntüyü geri yüklemek her sekmeyi yeni bir arka plan sekmesi olarak açar. Askıda olanlar askıda geri gelir.

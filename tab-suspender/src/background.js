@@ -8,7 +8,7 @@ const ORPHAN_STARTUP_ALARM        = "orphan-startup-check";
 // A tab that is still navigating can look orphaned, so young records are skipped.
 const ORPHAN_MIN_AGE_MS           = 10 * 60 * 1000;
 const ORPHAN_STARTUP_DELAY_MS     = 60 * 1000;
-const DEFAULT_BACKUP_INTERVAL_MINUTES = 5;
+const DEFAULT_BACKUP_INTERVAL_MINUTES = 15;
 const MIN_BACKUP_INTERVAL_MINUTES     = 1;
 const MAX_BACKUP_INTERVAL_MINUTES     = 180;
 const AUTO_SUSPEND_CHECK_INTERVAL = 1;
@@ -145,6 +145,7 @@ function mutateBackups(fn) {
   const run = backupsChain.then(async () => {
     const backups = await getBackups();
     const result = await fn(backups);
+    if (result === false) return result;
     await setBackupsThatFit(backups);
     return result;
   });
@@ -697,7 +698,7 @@ browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
   return true;
 });
 
-async function createBackup() {
+async function createBackup({ skipIfUnchanged = false } = {}) {
   const [allTabs, suspended] = await Promise.all([
     browser.tabs.query({}),
     getAllSuspended(),
@@ -747,6 +748,10 @@ async function createBackup() {
   };
 
   await mutateBackups((backups) => {
+    const latest = backups[0];
+    if (skipIfUnchanged && latest && !latest.isOrphanedSession && JSON.stringify(latest.tabs) === JSON.stringify(snapshot.tabs)) {
+      return false;
+    }
     backups.unshift(snapshot);
     if (backups.length > MAX_BACKUPS) backups.splice(MAX_BACKUPS);
   });
@@ -773,7 +778,7 @@ browser.alarms.onAlarm.addListener(async (alarm) => {
   await ensureInitialized();
 
   if (alarm.name === BACKUP_ALARM) {
-    await createBackup();
+    await createBackup({ skipIfUnchanged: true });
     await detectOrphanedSuspended();
   }
   if (alarm.name === ORPHAN_STARTUP_ALARM) await detectOrphanedSuspended();

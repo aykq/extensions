@@ -394,7 +394,7 @@ function bootServiceWorker(world, opts) {
     { id: 1, index: 0, windowId: 1, active: true, pinned: false, url: 'https://p.example/', title: 'P' },
   ]);
   const swP = bootServiceWorker(worldP);
-  const preset = { periodInMinutes: 5, delayInMinutes: 5, marker: true };
+  const preset = { periodInMinutes: 15, delayInMinutes: 15, marker: true };
   swP.alarms['tab-backup'] = preset;
   for (const fn of swP.L.onInstalled) await fn();
   await tick();

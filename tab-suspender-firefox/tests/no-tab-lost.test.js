@@ -480,9 +480,14 @@ test('restoring a tab while its icon is being made again leaves no record behind
 
 test('settings: the backup interval is kept between 1 and 180 minutes', async () => {
   const { world, sw } = await start([{ url: 'https://a.example/', active: true }]);
+  assert.equal(world.alarms['tab-backup'].periodInMinutes, 15);
+  assert.equal((await sw.send({ action: 'get-backup-settings' })).backupIntervalMinutes, 15);
   const set = async (v) => (await sw.send({ action: 'set-backup-settings', backupIntervalMinutes: v })).backupIntervalMinutes;
-  assert.deepEqual([await set(0), await set(7), await set(999), await set('x')], [1, 7, 180, 5]);
-  assert.equal(world.alarms['tab-backup'].periodInMinutes, 5);
+  assert.deepEqual([await set(0), await set(7), await set(999), await set('x')], [1, 7, 180, 15]);
+  assert.equal(world.alarms['tab-backup'].periodInMinutes, 15);
   restartWorker(world);
-  assert.equal((await world.sw.send({ action: 'get-backup-settings' })).backupIntervalMinutes, 5);
+  assert.equal((await world.sw.send({ action: 'get-backup-settings' })).backupIntervalMinutes, 15);
+  const saved = await start([{ url: 'https://a.example/', active: true }], (w) => { w.local.backupIntervalMinutes = 5; });
+  assert.equal(saved.world.alarms['tab-backup'].periodInMinutes, 5);
+  assert.equal((await saved.sw.send({ action: 'get-backup-settings' })).backupIntervalMinutes, 5);
 });

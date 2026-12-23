@@ -340,7 +340,7 @@ function boot(world, opts) {
 
   const wA = createBrowserWorld([{ id: 1, index: 0, windowId: 1, active: true, pinned: false, url: 'https://p.example/', title: 'P' }]);
   const swA = boot(wA);
-  const preset = { periodInMinutes: 5, delayInMinutes: 5, marker: true };
+  const preset = { periodInMinutes: 15, delayInMinutes: 15, marker: true };
   swA.alarms['tab-backup'] = preset;
   for (const fn of swA.L.onInstalled) await fn();
   await tick();

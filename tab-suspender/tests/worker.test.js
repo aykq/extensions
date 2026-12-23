@@ -68,7 +68,7 @@ test('a tab that got a new id keeps its idle clock and its record', async () => 
   assert.deepEqual(records(world), {});
 });
 
-test('a leftover backup is still there three hours later', { todo: 'needs a decision: 20 backups at 5 minutes push it out after 100 minutes' }, async () => {
+test('a leftover backup is still there three hours later', async () => {
   const world = makeWorld([{ url: 'https://front.example/', active: true }]);
   seedRecords(world, { gone: { originalUrl: 'https://lost.example/', title: 'Lost', suspendedAt: '2026-01-01T00:00:00.000Z' } });
   const sw = boot(world);
@@ -78,4 +78,27 @@ test('a leftover backup is still there three hours later', { todo: 'needs a deci
   assert.ok(world.local.backups.some((b) => b.isOrphanedSession));
   for (let i = 1; i <= 36; i++) { world.skew = i * 5 * MINUTE; await sw.alarm('tab-backup'); }
   assert.match(JSON.stringify(world.local), /lost\.example/);
+});
+
+test('automatic backup skips unchanged tabs and records a real change', async () => {
+  const world = makeWorld([{ url: 'https://a.example/', active: true }]);
+  const sw = boot(world);
+  await sw.install();
+  await sw.alarm('tab-backup');
+  await sw.alarm('tab-backup');
+  assert.equal(world.local.backups.length, 1);
+  world.tabs.push({ ...world.tabs[0], id: 2, index: 1, active: false, url: 'https://b.example/', title: 'B' });
+  await sw.alarm('tab-backup');
+  assert.equal(world.local.backups.length, 2);
+  assert.deepEqual(world.local.backups[0].tabs.map((t) => t.url), ['https://a.example/', 'https://b.example/']);
+});
+
+test('manual backup always creates a snapshot even when nothing changed', async () => {
+  const world = makeWorld([{ url: 'https://a.example/', active: true }]);
+  const sw = boot(world);
+  await sw.install();
+  await sw.alarm('tab-backup');
+  await sw.send({ action: 'create-backup-now' });
+  await sw.fire('menuClicked', { menuItemId: 'backup-now' }, world.tabs[0]);
+  assert.equal(world.local.backups.length, 3);
 });
