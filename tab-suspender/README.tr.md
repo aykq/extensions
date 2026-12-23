@@ -117,10 +117,13 @@ npm run build
 npm test
 ```
 
-Paket gerektirmeyen düz Node ile iki dosya çalıştırır:
+Paket gerektirmeyen düz Node ile bütün test dosyalarını çalıştırır:
 
 - `sw-restart.test.js`: arka plan betiği, aynı depolamayı koruyan bir service worker yeniden başlatması dahil, sahte tarayıcı API'leriyle. Durum bellekte tutulursa otomatik askıya almayı sessizce bozan durum budur.
 - `i18n.test.js`: koddaki her çeviri anahtarı her dilde var, yer tutucular uyuşuyor, kişisel yol yok.
+- `no-tab-lost.test.js`: hata durumlarında askıya alma, geri yükleme ve yedekler (dolu depolama, kapanan ya da gezinen sekmeler, tarayıcı yeniden başlatma).
+- `worker.test.js`: yalnızca bu sürüme özgü davranışlar.
+- `pages.test.js`: yer tutucu sayfa ve açılır pencere.
 
 Yapı:
 

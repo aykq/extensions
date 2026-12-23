@@ -117,10 +117,13 @@ No content scripts, no host permissions. The manifest also marks the placeholder
 npm test
 ```
 
-Runs two files with plain Node, no packages:
+Runs every test file with plain Node, no packages:
 
 - `blob-race.test.js`: the background script against fake browser APIs. It covers lost updates during bulk suspend, restoring when a record is missing, bulk restore from a multi-selection, discard rules, automatic suspension rules and a background script restart.
 - `i18n.test.js`: every translation key used by the code exists in every locale, placeholders match, no personal paths ship.
+- `no-tab-lost.test.js`: suspending, restoring and backups under failures (full storage, closed or navigating tabs, browser restarts).
+- `background-page.test.js`: behaviour that only this build has.
+- `pages.test.js`: the placeholder page and the popup.
 
 Layout:
 

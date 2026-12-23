@@ -117,10 +117,13 @@ Kaldırmadan ya da yeniden kurmadan önce askıdaki tüm sekmeleri geri yükle. 
 npm test
 ```
 
-Paket gerektirmeyen düz Node ile iki dosya çalıştırır:
+Paket gerektirmeyen düz Node ile bütün test dosyalarını çalıştırır:
 
 - `blob-race.test.js`: arka plan betiği, sahte tarayıcı API'leriyle. Toplu askıya almada kayıp güncellemeleri, kayıt eksikken geri yüklemeyi, çoklu seçimden toplu geri yüklemeyi, bellekten atma kurallarını, otomatik askıya alma kurallarını ve bir arka plan betiği yeniden başlatmasını kapsar.
 - `i18n.test.js`: koddaki her çeviri anahtarı her dilde var, yer tutucular uyuşuyor, kişisel yol yok.
+- `no-tab-lost.test.js`: hata durumlarında askıya alma, geri yükleme ve yedekler (dolu depolama, kapanan ya da gezinen sekmeler, tarayıcı yeniden başlatma).
+- `background-page.test.js`: yalnızca bu sürüme özgü davranışlar.
+- `pages.test.js`: yer tutucu sayfa ve açılır pencere.
 
 Yapı:
 

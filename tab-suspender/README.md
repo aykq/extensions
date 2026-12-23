@@ -117,10 +117,13 @@ No content scripts, no host permissions. See [PRIVACY.md](PRIVACY.md).
 npm test
 ```
 
-Runs two files with plain Node, no packages:
+Runs every test file with plain Node, no packages:
 
 - `sw-restart.test.js`: the background script against fake browser APIs, including a service worker restart that keeps the same storage. This is the case that silently breaks automatic suspension if state lives in memory.
 - `i18n.test.js`: every translation key used by the code exists in every locale, placeholders match, no personal paths ship.
+- `no-tab-lost.test.js`: suspending, restoring and backups under failures (full storage, closed or navigating tabs, browser restarts).
+- `worker.test.js`: behaviour that only this build has.
+- `pages.test.js`: the placeholder page and the popup.
 
 Layout:
 

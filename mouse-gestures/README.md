@@ -93,7 +93,7 @@ The extension makes no network requests and collects nothing. See [PRIVACY.md](P
 npm test
 ```
 
-Builds the extension and runs three suites with plain Node, no packages: static checks of the manifests, the gesture state machine against a fake DOM, and the background logic against a fake tabs API.
+Builds the extension and runs four suites with plain Node, no packages: static checks of the manifests, the gesture state machine against a fake DOM, the background logic against a fake tabs API, and the right-click menu, text dragging and options page.
 
 Layout:
 

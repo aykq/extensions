@@ -93,7 +93,7 @@ Eklenti ağ isteği yapmaz ve hiçbir şey toplamaz. Bkz. [PRIVACY.md](PRIVACY.m
 npm test
 ```
 
-Eklentiyi derler ve paket gerektirmeyen düz Node ile üç test takımını çalıştırır: manifestlerin statik denetimi, jest durum makinesi (sahte DOM üzerinde) ve arka plan mantığı (sahte tabs API'siyle).
+Eklentiyi derler ve paket gerektirmeyen düz Node ile dört test takımını çalıştırır: manifestlerin statik denetimi, jest durum makinesi (sahte DOM üzerinde), arka plan mantığı (sahte tabs API'siyle) ve sağ tık menüsü, metin sürükleme ile seçenekler sayfası.
 
 Yapı:
 
