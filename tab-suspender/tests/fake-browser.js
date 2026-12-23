@@ -41,6 +41,8 @@ function makeWorld(tabs = []) {
     // Called when a site icon is requested and when a tab is reloaded.
     onFetch: null,
     onReload: null,
+    // While true, navigations are accepted but never finish.
+    stuck: false,
     fetchDelay: 5,
   };
   tabs.forEach((t, i) => world.tabs.push({
@@ -95,7 +97,7 @@ function boot(world) {
   function navigate(tab, url) {
     tab.status = 'loading';
     if (CHROMIUM) tab.pendingUrl = url;
-    setTimeout(() => commit(tab, url), 5);
+    if (!world.stuck) setTimeout(() => commit(tab, url), 5);
   }
 
   const api = {

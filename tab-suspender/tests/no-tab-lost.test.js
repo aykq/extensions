@@ -253,9 +253,31 @@ test('a suspended tab whose record was deleted restores and is backed up from it
   await sw.send({ action: 'create-backup-now' });
   const { backups } = await sw.send({ action: 'get-backups' });
   assert.deepEqual(backups[0].tabs.map((t) => [t.url, t.title, t.suspended]), [['https://a.example/x', 'Kept title', true]]);
+  for (const id of Object.keys(records(world))) delete (CHROMIUM ? world.local : world.local.suspended)[CHROMIUM ? 's:' + id : id];
   await sw.send({ action: 'unsuspend' }, { tab: tabOf(world, 1) });
   await settle();
   assert.equal(tabOf(world, 1).url, 'https://a.example/x');
+});
+
+test('storage that cannot be read at all does not stop a restore after a background restart', { todo: true }, async () => {
+  const { world } = await start([{ url: suspendUrl('u1', 'https://a.example/'), active: true, highlighted: true }]);
+  world.fail.get = () => true;
+  await restartWorker(world).shortcut();
+  await settle();
+  assert.equal(tabOf(world, 1).url, 'https://a.example/');
+});
+
+test('a tab that is being restored is not discarded when you switch away', async () => {
+  const { world, sw } = await start([
+    { url: suspendUrl('u1', 'https://a.example/'), active: true }, { url: 'https://b.example/' },
+  ], (w) => seedRecords(w, { u1: record('https://a.example/') }));
+  world.stuck = true;
+  await sw.send({ action: 'unsuspend' }, { tab: tabOf(world, 1) });
+  tabOf(world, 1).status = 'complete';
+  delete tabOf(world, 1).pendingUrl;
+  await sw.activate(2);
+  await settle();
+  assert.deepEqual(world.discarded, []);
 });
 
 test('suspended tabs survive a background restart and a browser restart', async () => {
