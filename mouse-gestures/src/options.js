@@ -11,7 +11,8 @@ for (const el of document.querySelectorAll('[data-i18n]')) el.textContent = msg(
 function normalizeHost(line) {
   let s = line.trim().toLowerCase();
   if (!s) return '';
-  try { if (s.includes('://')) s = new URL(s).hostname; } catch (_) { /* keep raw text */ }
+  // The URL parser drops ports and paths and converts non-ASCII names to the form location.hostname uses.
+  try { s = new URL(s.includes('://') ? s : 'http://' + s).hostname; } catch (_) { /* keep raw text */ }
   return s.replace(/^www\./, '').replace(/\/.*$/, '');
 }
 
@@ -27,6 +28,7 @@ async function save() {
   const minDistance = raw >= 20 && raw <= 400 ? raw : DEFAULTS.minDistance;
   const blockedSites = [...new Set($('blockedSites').value.split('\n').map(normalizeHost).filter(Boolean))];
   await api.storage.sync.set({ minDistance, blockedSites });
+  $('minDistance').value = minDistance;
   $('status').textContent = msg('optSaved');
   clearTimeout(timer);
   timer = setTimeout(() => { $('status').textContent = ''; }, 1500);

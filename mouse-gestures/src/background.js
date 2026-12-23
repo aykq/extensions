@@ -11,7 +11,7 @@ async function handle(action, tab) {
       tabs.sort((a, b) => a.index - b.index);
       const idx = tabs.findIndex((t) => t.id === tab.id);
       const target = tabs[idx + 1] || tabs[idx - 1];
-      if (target) await api.tabs.update(target.id, { active: true });
+      if (target) await api.tabs.update(target.id, { active: true }).catch(() => {});
       await api.tabs.remove(tab.id);
       break;
     }

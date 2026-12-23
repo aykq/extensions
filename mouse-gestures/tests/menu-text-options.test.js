@@ -76,7 +76,7 @@ test('dragging or selecting text with the left button is never touched', async (
   assert.deepEqual([p.did, p.trails()], [[], 0]);
 });
 
-test('pressing the right button while dragging text does not start a gesture', { todo: true }, async () => {
+test('pressing the right button while dragging text does not start a gesture', async () => {
   const p = await openTab();
   p.fire('mousedown', { button: 0, buttons: 1, clientX: 300, clientY: 200 });
   p.drag(2, 3, [300, 200], [300, 400]);
@@ -85,7 +85,7 @@ test('pressing the right button while dragging text does not start a gesture', {
   assert.equal(click.prevented, false);
 });
 
-test('the keyboard menu key works after a gesture whose own menu event never came', { todo: true }, async () => {
+test('the keyboard menu key works after a gesture whose own menu event never came', async () => {
   const p = await openTab();
   p.drag(2, 2, [300, 300], [300, 100], false);
   p.fire('keydown', { key: 'ContextMenu' });
@@ -160,7 +160,7 @@ function background(tabs, failUpdate) {
   return { did, send: async (action, tab) => { onMessage({ action }, { tab }); await tick(); } };
 }
 
-test('the tab is closed even when its neighbour cannot be activated', { todo: true }, async () => {
+test('the tab is closed even when its neighbour cannot be activated', async () => {
   const tabs = [{ id: 1, index: 0, windowId: 1 }, { id: 2, index: 1, windowId: 1 }];
   const b = background(tabs, true);
   await b.send('closeTabFocusNext', tabs[0]);
@@ -220,7 +220,7 @@ test('nothing is reported as saved when saving fails', async () => {
   assert.equal(o.$('status').textContent, '');
 });
 
-test('a length out of range is saved as the default and shown that way', { todo: true }, async () => {
+test('a length out of range is saved as the default and shown that way', async () => {
   const o = await openOptions();
   for (const bad of ['500', '5', '']) {
     await o.change('minDistance', bad);
@@ -236,7 +236,7 @@ test('pasted addresses become plain host names', async () => {
 });
 
 for (const [typed, hostname] of [['example.com:8080', 'example.com'], ['bücher.example', 'xn--bcher-kva.example'], ['192.168.1.5:3000/app', '192.168.1.5']]) {
-  test(`gestures are really off on a site entered as ${typed}`, { todo: true }, async () => {
+  test(`gestures are really off on a site entered as ${typed}`, async () => {
     const o = await openOptions();
     await o.change('blockedSites', typed);
     const p = await openTab({ saved: o.saved, hostname });

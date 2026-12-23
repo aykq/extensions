@@ -180,7 +180,7 @@
     }
     if (e.button !== 2) return;
     cancel(true);
-    if (isBlocked()) return;
+    if (isBlocked() || e.buttons & 1) return;
     startX = e.clientX; startY = e.clientY;
     isGesturing = true;
     trail = [{ x: startX, y: startY }];
@@ -214,6 +214,7 @@
 
   function onKeyDown(e) {
     if (e.key === 'Escape' && isGesturing) cancel(false);
+    if ((e.key === 'ContextMenu' || e.key === 'F10') && !isGesturing) suppressCtxMenu = false;
   }
 
   function onContextMenu(e) {
