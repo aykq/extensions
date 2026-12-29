@@ -243,6 +243,14 @@
       }
     }
   },
+  "confirmUnsuspendAll": {
+    "message": "$P1$ suspended tabs will be loaded.\nAre you sure?",
+    "placeholders": {
+      "p1": {
+        "content": "$1"
+      }
+    }
+  },
   "toastAllTabsOpened": {
     "message": "All tabs opened"
   },

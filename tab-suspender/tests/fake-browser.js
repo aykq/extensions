@@ -34,7 +34,7 @@ const suspendUrl = (id, url, title = 'T', extra = '') =>
 
 function makeWorld(tabs = []) {
   const world = {
-    local: {}, session: {}, alarms: {}, tabs: [], created: [], updates: [], discarded: [], reloaded: [], menus: {},
+    local: {}, session: {}, alarms: {}, tabs: [], created: [], updates: [], discarded: [], reloaded: [], wentBack: [], menus: {},
     skew: 0, nextId: 1000, sw: null,
     // Fault injection: return true (or an Error) to make the call fail.
     fail: { get: null, set: null, remove: null, update: null, create: null },
@@ -43,6 +43,8 @@ function makeWorld(tabs = []) {
     onReload: null,
     // While true, navigations are accepted but never finish.
     stuck: false,
+    // While true, the placeholder pages never answer.
+    mute: false,
     fetchDelay: 5,
   };
   tabs.forEach((t, i) => world.tabs.push({
@@ -82,6 +84,8 @@ function boot(world) {
   function commit(tab, url) {
     if (!world.tabs.includes(tab)) return;
     delete tab.pendingUrl;
+    if (tab.goingBack) { delete tab.goingBack; tab.history.pop(); }
+    else if (tab.url !== url) (tab.history ||= []).push(tab.url);
     tab.url = url;
     tab.status = 'complete';
     tab.discarded = false;
@@ -105,6 +109,18 @@ function boot(world) {
     runtime: {
       id: 'self',
       getURL: (p) => new URL(p, ORIGIN).toString(),
+      // Plays the placeholder page of the addressed tab, the only page that listens.
+      sendMessage: async (m) => {
+        const tab = find(m.tabId);
+        if (world.mute) return new Promise(() => {});
+        if (m.action !== 'go-back' || !tab || tab.discarded || !isSuspended(tab.url)) throw new Error('Receiving end does not exist');
+        const previous = (tab.history || []).at(-1);
+        if (!previous) return false;
+        tab.goingBack = true;
+        world.wentBack.push(tab.id);
+        navigate(tab, previous);
+        return true;
+      },
       onInstalled: ev(L.onInstalled), onStartup: ev(L.onStartup), onMessage: ev(L.onMessage),
     },
     storage: {
@@ -226,6 +242,7 @@ function boot(world) {
     send: (msg, sender = {}) => (CHROMIUM
       ? new Promise((resolve) => L.onMessage[0](msg, { id: 'self', ...sender }, resolve))
       : L.onMessage[0](msg, { id: 'self', ...sender }).catch((e) => ({ rejected: String(e.message || e) }))),
+    finish: (id, url) => commit(find(id), url),
     activate: async (id) => {
       const tab = find(id);
       const previous = world.tabs.find((t) => t.windowId === tab.windowId && t.active);

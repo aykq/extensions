@@ -432,13 +432,13 @@ test('a write error that is not about space never costs an old backup', async ()
   assert.deepEqual(world.local.backups.map((b) => b.timestamp), ['t2', 't1']);
 });
 
-test('backups keep the newest 20', async () => {
+test('backups keep the newest 20 and one more for the day', async () => {
   const { world, sw } = await start([{ url: 'https://now.example/0', active: true }]);
   for (let i = 1; i <= 22; i++) {
     tabOf(world, 1).url = 'https://now.example/' + i;
     await sw.send({ action: 'create-backup-now' });
   }
-  assert.equal(world.local.backups.length, 20);
+  assert.equal(world.local.backups.length, 21);
   assert.equal(world.local.backups[0].tabs[0].url, 'https://now.example/22');
   assert.equal(world.local.backups[19].tabs[0].url, 'https://now.example/3');
 });
@@ -490,4 +490,87 @@ test('settings: the backup interval is kept between 1 and 180 minutes', async ()
   const saved = await start([{ url: 'https://a.example/', active: true }], (w) => { w.local.backupIntervalMinutes = 5; });
   assert.equal(saved.world.alarms['tab-backup'].periodInMinutes, 5);
   assert.equal((await saved.sw.send({ action: 'get-backup-settings' })).backupIntervalMinutes, 5);
+});
+
+test('restoring goes back to the page instead of loading it again, also when the tab was discarded', async () => {
+  const { world, sw } = await start([{ url: 'https://a.example/form' }, { url: 'https://b.example/', active: true, highlighted: true }]);
+  const tab = tabOf(world, 1);
+  for (const discarded of [false, true]) {
+    tab.active = tab.highlighted = true;
+    await sw.shortcut();
+    await settle();
+    assert.ok(isSuspended(tab.url));
+    tab.discarded = discarded;
+    world.updates.length = 0;
+    await sw.send({ action: 'unsuspend' }, { tab: { ...tab } });
+    await settle();
+    assert.equal(tab.url, 'https://a.example/form');
+    assert.deepEqual(world.updates, []);
+    assert.deepEqual(tab.history, [], 'the placeholder is not left behind in the history');
+  }
+  assert.equal(world.wentBack.length, 2);
+});
+
+test('a tab whose previous page is another address still restores the right one', async () => {
+  const { world, sw } = await start([{ url: suspendUrl('r1', 'https://right.example/'), active: true, highlighted: true, history: ['https://wrong.example/'] }]);
+  await sw.shortcut();
+  await settle();
+  assert.equal(tabOf(world, 1).url, 'https://right.example/');
+});
+
+test('a placeholder that never answers does not block a restore', async () => {
+  const { world, sw } = await start([{ url: suspendUrl('r1', 'https://a.example/'), active: true, history: ['https://a.example/'] }]);
+  world.mute = true;
+  const res = await sw.send({ action: 'unsuspend' }, { tab: { ...tabOf(world, 1) } });
+  await settle();
+  assert.equal(res.success, true);
+  assert.equal(tabOf(world, 1).url, 'https://a.example/');
+});
+
+test('a discarded tab without history still opens its address', async () => {
+  const { world, sw } = await start([{ url: suspendUrl('r1', 'https://a.example/'), discarded: true }, { url: 'https://b.example/', active: true }]);
+  await sw.send({ action: 'unsuspend' }, { tab: { ...tabOf(world, 1) } });
+  await settle();
+  assert.equal(tabOf(world, 1).url, 'https://a.example/');
+});
+
+test('a double click on Restore navigates once', async () => {
+  const { world, sw } = await start([{ url: suspendUrl('r1', 'https://a.example/'), active: true, history: ['https://before.example/', 'https://a.example/'] }]);
+  const tab = { ...tabOf(world, 1) };
+  await Promise.all([sw.send({ action: 'unsuspend' }, { tab }), sw.send({ action: 'unsuspend' }, { tab })]);
+  await settle();
+  assert.equal(tabOf(world, 1).url, 'https://a.example/');
+  assert.equal(world.wentBack.length, 1);
+  assert.deepEqual(world.updates, []);
+});
+
+test('restoring everything loads a few tabs at a time', async () => {
+  const { world, sw } = await start(Array.from({ length: 20 }, (_, i) => ({ url: suspendUrl('r' + i, `https://many.example/${i}`), active: i === 0 })));
+  world.stuck = true;
+  const done = sw.send({ action: 'unsuspend-all' });
+  await settle();
+  assert.equal(world.tabs.filter((t) => t.status === 'loading').length, 5);
+  world.stuck = false;
+  world.tabs.filter((t) => t.status === 'loading').forEach((t) => sw.finish(t.id, `https://many.example/${t.id - 1}`));
+  await done;
+  assert.ok(world.tabs.every((t) => !isSuspended(t.url)));
+});
+
+test('pinned tabs come back pinned from a backup', async () => {
+  const { world, sw } = await start([{ url: 'https://now.example/', active: true }]);
+  await sw.send({ action: 'restore-all-backup', tabs: [
+    { url: 'https://a.example/', pinned: true }, { url: 'https://b.example/', pinned: true, suspended: true }, { url: 'https://c.example/', pinned: false }] });
+  assert.deepEqual(world.created.map((c) => c.pinned), [true, true, false]);
+});
+
+test('old backups are thinned out to the last one of each day, for a week', async () => {
+  const at = (day, hour) => ({ timestamp: new Date(2026, 9, day, hour).toISOString(), tabCount: 1, tabs: [{ url: `https://old.example/${day}/${hour}` }] });
+  const recent = Array.from({ length: 20 }, (_, i) => at(20, 23 - i));
+  const older = Array.from({ length: 10 }, (_, i) => [at(19 - i, 20), at(19 - i, 8)]).flat();
+  const { world, sw } = await start([{ url: 'https://now.example/', active: true }], (w) => { w.local.backups = [...recent, ...older]; });
+  await sw.send({ action: 'create-backup-now' });
+  const kept = world.local.backups.map((b) => b.tabs[0].url);
+  assert.equal(kept[0], 'https://now.example/');
+  assert.equal(kept[19], 'https://old.example/20/5');
+  assert.deepEqual(kept.slice(20), ['20/4', '19/20', '18/20', '17/20', '16/20', '15/20', '14/20'].map((x) => 'https://old.example/' + x));
 });

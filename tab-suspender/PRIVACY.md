@@ -7,7 +7,7 @@ Tab Suspender does not collect, transmit or sell personal data. It has no analyt
 What it stores on your device, in the browser's extension storage:
 
 - Records of suspended tabs: the page address, title, a short favicon address and the time of suspension.
-- Backup snapshots of your open tabs (address, title, whether suspended and pinned). Up to 20 are kept.
+- Backup snapshots of your open tabs (address, title, whether suspended and pinned). The newest 20 are kept, and after those one per day for up to 7 days.
 - Your settings (automatic suspension on or off, idle time, backup interval).
 - Idle timers for open tabs, in an area that is cleared when the browser closes.
 
@@ -26,7 +26,7 @@ Tab Suspender kişisel veri toplamaz, iletmez ya da satmaz. Analitik, uzak kod v
 Cihazında, tarayıcının eklenti depolamasında sakladıkları:
 
 - Askıdaki sekme kayıtları: sayfa adresi, başlık, kısa bir favicon adresi ve askıya alınma zamanı.
-- Açık sekmelerinin yedek görüntüleri (adres, başlık, askıda ve sabitli olup olmadığı). En fazla 20 tane saklanır.
+- Açık sekmelerinin yedek görüntüleri (adres, başlık, askıda ve sabitli olup olmadığı). En yeni 20'si, daha eskilerden de en çok 7 gün için günde bir tane saklanır.
 - Ayarların (otomatik askıya alma açık veya kapalı, hareketsizlik süresi, yedek aralığı).
 - Açık sekmeler için hareketsizlik sayaçları, tarayıcı kapanınca temizlenen bir alanda.
 

@@ -13,7 +13,7 @@ Bu, Firefox sürümüdür (Firefox 115 veya üstü, Zen). Arka plan kodu, depola
 3. Sekme baktığın sekme olmaktan çıkınca eklenti onu bellekten atar (discard). Belleği asıl boşaltan adım budur. Firefox o an baktığın sekmeyi atmayı reddeder, bu yüzden eklenti sen başka sekmeye geçer geçmez yeniden dener. Bir sekmeyi geri yüklersen, yüklenirken 15 saniye boyunca atılmaktan korunur.
 4. Bekleme sayfası favicon'u, başlığı, özgün URL'yi bağlantı olarak, askıya alınma zamanını, üzerinden ne kadar geçtiğini (10 saniyede bir güncellenir) ve bir Geri Yükle düğmesini gösterir.
 
-Geri yükleme aynı sekmeyi özgün URL'ye götürür ve saklanan kaydı siler. Kayıt yoksa bekleme sayfasının kendi adresindeki URL kullanılır, yani boş sayfada kalmazsın.
+Geri yükleme sekmenin kendi geçmişinde geri gider, bu yüzden sayfa çoğunlukla bıraktığın kaydırma konumunda döner. Firefox formlara yazılan metni geri getirmez. Geri gidilecek sayfa yoksa (örneğin yedekten açılan sekmede) özgün URL yeniden yüklenir. Ardından saklanan kayıt silinir. Kayıt yoksa bekleme sayfasının kendi adresindeki URL kullanılır, yani boş sayfada kalmazsın.
 
 ## Neler askıya alınır, neler alınmaz
 
@@ -33,7 +33,7 @@ Birden fazla sekme seçiliyken (sekme şeridinde Ctrl veya Shift ile tıkla) kı
 | Hiçbiri askıda değil | Hepsi askıya alınır |
 | Karışık | Açık olanlar askıya alınır, askıdakilere dokunulmaz |
 
-Karışık seçimde eklenti bilerek askıya almayı seçer. Böylece "hepsini askıya al" alışkanlığı bozulmaz ve yanlışlıkla onlarca sekme aynı anda geri yüklenmez. Büyük bir seçimi geri yüklemek tüm sayfaları aynı anda yükler, bu bellek ve bant genişliği demektir.
+Karışık seçimde eklenti bilerek askıya almayı seçer. Böylece "hepsini askıya al" alışkanlığı bozulmaz ve yanlışlıkla onlarca sekme aynı anda geri yüklenmez. Büyük bir seçim beşer beşer geri yüklenir.
 
 **Araç çubuğu penceresi.** Aktif sekmeyi askıya alma ve tüm pencerelerdeki askıdaki sekmelerin hepsini geri yükleme düğmeleri.
 
@@ -56,10 +56,10 @@ Hareketsizlik sayacı sekmeden ayrıldığın anda başlar. Saatlerce kullandı�
 
 Eklenti açık olan her şeyin anlık görüntüsünü tutar, böylece bir çökme ya da yanlışlıkla kapatılan pencere sekmelerini kaybettirmez.
 
-- Varsayılan olarak 15 dakikada bir görüntü alınır. Aralık 1 ile 180 dakika arasında ayarlanabilir. En yeni 20 görüntü saklanır.
+- Varsayılan olarak 15 dakikada bir görüntü alınır. Aralık 1 ile 180 dakika arasında ayarlanabilir. En yeni 20 görüntü saklanır, daha eskilerden en çok 7 gün için günün son görüntüsü kalır.
 - Görüntü her sekmenin URL'sini, başlığını, favicon adresini, askıda olup olmadığını, sabitli olup olmadığını ve penceresini listeler. Askıdaki sekmeler bekleme sayfasının değil, özgün adresleriyle kaydedilir.
 - Popup görüntüleri zaman, sekme sayısı ve kaç tanesinin askıda olduğuyla listeler. Birini açınca her sekmeyi görürsün. Oradan tek bir sekmeyi açabilir, görüntünün tamamını (onay sorusundan sonra) geri yükleyebilir, dışa aktarabilir veya silebilirsin.
-- Bir görüntüyü geri yüklemek her sekmeyi yeni bir arka plan sekmesi olarak açar. Askıda olanlar askıda geri gelir.
+- Bir görüntüyü geri yüklemek her sekmeyi yeni bir arka plan sekmesi olarak açar. Askıda olanlar askıda geri gelir. Sabitlenmiş sekmeler sabitlenmiş açılır.
 - Popup'taki ve sağ tık menüsündeki "Şimdi Yedekle" anında görüntü alır.
 - **Önceki oturumdan kalanlar.** Bir askı kaydı var ama onu kullanan açık sekme kalmamışsa (örneğin çökmeden sonra), eklenti kaydı "kalıntı" işaretli bir görüntüye çevirir ve kaydı siler. Bu, tarayıcı açıldıktan bir dakika sonra ve her zamanlanmış yedekte çalışır. 10 dakikadan genç kayıtlar yok sayılır, çünkü hâlâ yüklenen bir sekme sahipsiz görünebilir.
 
@@ -74,7 +74,7 @@ Askıdaki sekmeler her zaman gerçek adresleriyle dışa aktarılır.
 
 ## Bilmeye değer diğer davranışlar
 
-- **Aktif sekmeyi kapatmak**, onun yerini alan sekmeyi etkinleştirir. Bu sağındaki sekmedir, en sağdaki kapatılmışsa sonuncu sekmedir.
+- **Aktif sekmeyi kapatınca** sıradaki sekmeyi tarayıcı seçer.
 - **Popup'taki sayılar** (toplam, aktif, askıda) tüm pencerelerdeki gerçek açık sekmelerden sayılır.
 - **Dil.** Arayüz tarayıcı dilini izler. İngilizce ve Türkçe dahildir, yedek dil İngilizce.
 
