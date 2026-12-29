@@ -38,6 +38,8 @@ async function openPage(file, { answer = () => ({}), local = {}, search = '', fa
   const sent = [];
   const tabsCreated = [];
   const changed = [];
+  const messages = [];
+  const history = { length: 2, went: 0, back() { this.went++; } };
   const body = makeElement('body');
   const head = makeElement('head');
   const api = {
@@ -46,6 +48,7 @@ async function openPage(file, { answer = () => ({}), local = {}, search = '', fa
       id: 'self',
       getURL: (p) => new URL(p, ORIGIN).toString(),
       sendMessage: async (m) => { sent.push(JSON.parse(JSON.stringify(m))); return answer(m); },
+      onMessage: { addListener: (fn) => messages.push(fn) },
     },
     storage: {
       local: {
@@ -56,13 +59,13 @@ async function openPage(file, { answer = () => ({}), local = {}, search = '', fa
       },
       onChanged: { addListener: (fn) => changed.push(fn) },
     },
-    tabs: { create: async (p) => { tabsCreated.push(p); } },
+    tabs: { create: async (p) => { tabsCreated.push(p); }, getCurrent: async () => ({ id: 7 }) },
   };
   const location = { search, href: SUSPEND_PAGE + search };
   const blobs = [];
   const sandbox = {
     [CHROMIUM ? 'chrome' : 'browser']: api,
-    window: { location }, location,
+    window: { location }, location, history,
     document: {
       title: '', body, head,
       getElementById: (id) => (byId[id] ||= makeElement()),
@@ -90,6 +93,8 @@ async function openPage(file, { answer = () => ({}), local = {}, search = '', fa
     toast: () => { const t = body.children.find((c) => /toast/.test(c.className)); return t ? t.textContent : null; },
     icon: () => head.children.at(-1).href,
     storageChanged: (changes) => changed.forEach((fn) => fn(changes, 'local')),
+    history,
+    receive: (m, sender = { id: 'self' }) => new Promise((resolve) => { messages.forEach((fn) => fn(m, sender, resolve)); setTimeout(resolve, 30, 'no answer'); }),
     actions: () => sent.map((m) => m.action),
   };
 }

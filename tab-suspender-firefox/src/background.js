@@ -14,6 +14,7 @@ const MIN_BACKUP_INTERVAL_MINUTES     = 1;
 const MAX_BACKUP_INTERVAL_MINUTES     = 180;
 const AUTO_SUSPEND_CHECK_INTERVAL = 1;
 const MAX_BACKUPS                 = 20;
+const MAX_DAILY_BACKUPS           = 7;
 const FAVICON_TIMEOUT_MS          = 3000;
 // Time for the browser to store the new tab icon before the tab is discarded.
 const FAVICON_PERSIST_GRACE_MS    = 350;
@@ -157,7 +158,7 @@ function trustedGreyIcon(url) {
   return typeof url === "string" && url.startsWith("data:image/") ? url : "";
 }
 
-async function restoreAsSuspended({ url, title, favIconUrl, greyFavIconUrl }, active) {
+async function restoreAsSuspended({ url, title, favIconUrl, greyFavIconUrl, pinned }, active) {
   const uuid = generateUUID();
   const grey = trustedGreyIcon(greyFavIconUrl);
   try {
@@ -177,7 +178,7 @@ async function restoreAsSuspended({ url, title, favIconUrl, greyFavIconUrl }, ac
   }
   if (!grey) updateGreyFavicon(uuid, favIconUrl || "").catch(() => {});
   try {
-    await browser.tabs.create({ url: buildSuspendUrl(uuid, url, title, favIconUrl || ""), active });
+    await browser.tabs.create({ url: buildSuspendUrl(uuid, url, title, favIconUrl || ""), active, pinned: Boolean(pinned) });
   } catch (err) {
     await deleteSuspendedEntry(uuid).catch(() => {});
     throw err;
@@ -200,6 +201,18 @@ async function getResolvedBackups() {
     }
   }
   return backups;
+}
+
+// The newest backups, plus the last one of each earlier day, so a loss noticed days later can still be undone.
+function pruneBackups(backups) {
+  const days = new Set();
+  const daily = backups.slice(MAX_BACKUPS).filter((b) => {
+    const day = new Date(b.timestamp).toDateString();
+    if (days.has(day) || days.size >= MAX_DAILY_BACKUPS) return false;
+    days.add(day);
+    return true;
+  });
+  backups.splice(MAX_BACKUPS, Infinity, ...daily);
 }
 
 let backupsChain = Promise.resolve();
@@ -349,6 +362,7 @@ function drawPauseOverlay(ctx, canvasSize) {
 const suspendingTabs      = new Set();
 const discardingTabs      = new Set();
 
+const restoringTabs = new Set();
 // tabId to a timestamp before which the tab must not be discarded while a restore is navigating.
 const restoringUntil   = new Map();
 const RESTORE_GUARD_MS = 15_000;
@@ -558,9 +572,76 @@ function scheduleRepair() {
   repairTimer = setTimeout(runRepair, 1500);
 }
 
+const PLACEHOLDER_LOAD_WAIT_MS = 3000;
+const GO_BACK_ANSWER_MS = 500;
+const GO_BACK_POLL_MS = 50;
+
+async function waitForTab(tabId, ms, test) {
+  const deadline = Date.now() + ms;
+  while (Date.now() < deadline) {
+    const t = await browser.tabs.get(tabId).catch(() => null);
+    if (!t || await test(t)) return t;
+    await sleep(GO_BACK_POLL_MS);
+  }
+  return null;
+}
+
+// A discarded tab shows about:blank for a moment while the browser brings it back.
+const hasLeft = (t) => !isSuspendPage(t.url) && t.url !== "about:blank";
+
+// Going back to the page's own history entry keeps its scroll position; loading the address again loses it.
+async function goBackToOriginal(tab, originalUrl) {
+  if (tab.discarded) await browser.tabs.reload(tab.id);
+  // Not tabs.goBack(): in a discarded tab with nothing to go back to it leaves an empty page and the address is gone.
+  // Asked until it answers: a reloaded tab can report "complete" before its page listens.
+  let answer = null;
+  await waitForTab(tab.id, PLACEHOLDER_LOAD_WAIT_MS, async (t) => {
+    if (hasLeft(t)) return true;
+    if (t.discarded || t.status !== "complete") return false;
+    // Without the time limit a page that never answers would block the restore for good.
+    answer = await withTimeout(browser.runtime.sendMessage({ action: "go-back", tabId: tab.id }).catch(() => null), GO_BACK_ANSWER_MS);
+    return typeof answer === "boolean";
+  });
+  if (answer === false) return false;
+  // Firefox has no pendingUrl, on a slow site only the loading state shows that the tab is on its way.
+  const left = await waitForTab(tab.id, RESTORE_LOAD_WAIT_MS, hasLeft);
+  if (left) return left.url === originalUrl;
+  return (await browser.tabs.get(tab.id).catch(() => null))?.status === "loading";
+}
+
+const RESTORE_CONCURRENCY  = 5;
+const RESTORE_LOAD_WAIT_MS = 5000;
+
+async function unsuspendTabs(tabs) {
+  const queue = [...tabs];
+  const worker = async () => {
+    for (let queued = queue.shift(); queued; queued = queue.shift()) {
+      // Chromium gives a tab a new id when it is discarded, which can happen while it waits here.
+      const tab = await browser.tabs.get(queued.id).catch(() => null)
+        || (await browser.tabs.query({})).find((t) => t.url === queued.url);
+      if (!tab || !isSuspendPage(tab.url)) continue;
+      const res = await unsuspendTab(tab).catch(() => null);
+      if (!res?.success) continue;
+      await waitForTab(tab.id, RESTORE_LOAD_WAIT_MS, (t) => t.status === "complete" && hasLeft(t));
+    }
+  };
+  await Promise.all(Array.from({ length: RESTORE_CONCURRENCY }, worker));
+}
+
 async function unsuspendTab(tab) {
   if (!tab || !tab.id) return { error: msg("errInvalidTab") };
   if (!isSuspendPage(tab.url)) return { error: msg("errNotSuspended") };
+  // A double click must not start a second navigation, it would load the page again and lose its state.
+  if (restoringTabs.has(tab.id)) return { success: true };
+  restoringTabs.add(tab.id);
+  try {
+    return await unsuspendTabUnguarded(tab);
+  } finally {
+    restoringTabs.delete(tab.id);
+  }
+}
+
+async function unsuspendTabUnguarded(tab) {
 
   const uuid = extractUUIDFromUrl(tab.url);
   if (!uuid) return { error: msg("errNoId") };
@@ -578,7 +659,7 @@ async function unsuspendTab(tab) {
   }
 
   restoringUntil.set(tab.id, Date.now() + RESTORE_GUARD_MS);
-  await browser.tabs.update(tab.id, { url: originalUrl });
+  if (!(await goBackToOriginal(tab, originalUrl).catch(() => false))) await browser.tabs.update(tab.id, { url: originalUrl });
 
   try {
     if (!(await uuidInUseElsewhere(uuid, tab.id))) await deleteSuspendedEntry(uuid);
@@ -598,10 +679,8 @@ browser.commands.onCommand.addListener(async (command) => {
   if (highlighted.length > 1) {
     const allSuspended = highlighted.every((tab) => isSuspendPage(tab.url));
 
-    await Promise.allSettled(highlighted.map((tab) => {
-      if (allSuspended) return unsuspendTab(tab);
-      return isSuspendPage(tab.url) ? null : suspendTab(tab);
-    }));
+    if (allSuspended) await unsuspendTabs(highlighted);
+    else await Promise.allSettled(highlighted.map((tab) => (isSuspendPage(tab.url) ? null : suspendTab(tab))));
   } else {
     const tab = highlighted[0];
     if (isSuspendPage(tab.url)) {
@@ -669,7 +748,7 @@ browser.runtime.onMessage.addListener(async (message, sender) => {
         if (t.suspended) {
           await restoreAsSuspended(t, false);
         } else {
-          await browser.tabs.create({ url: t.url, active: false });
+          await browser.tabs.create({ url: t.url, active: false, pinned: Boolean(t.pinned) });
         }
       } catch (err) {
         failed++;
@@ -692,7 +771,7 @@ browser.runtime.onMessage.addListener(async (message, sender) => {
   if (action === "unsuspend-all") {
     const allTabs      = await browser.tabs.query({});
     const suspendedTabs = allTabs.filter(t => isSuspendPage(t.url));
-    await Promise.allSettled(suspendedTabs.map((tab) => unsuspendTab(tab)));
+    await unsuspendTabs(suspendedTabs);
     return { success: true, count: suspendedTabs.length };
   }
 
@@ -848,7 +927,7 @@ async function createBackup() {
       if (JSON.stringify(latest.tabs) === JSON.stringify(packed)) return false;
     }
     backups.unshift(snapshot);
-    if (backups.length > MAX_BACKUPS) backups.splice(MAX_BACKUPS);
+    pruneBackups(backups);
   });
 }
 
@@ -970,7 +1049,7 @@ async function detectOrphanedSuspended() {
 
   await mutateBackups((backups) => {
     backups.unshift(snapshot);
-    if (backups.length > MAX_BACKUPS) backups.splice(MAX_BACKUPS);
+    pruneBackups(backups);
   });
 
   await mutateSuspended((current) => {

@@ -13,7 +13,7 @@ This is the Firefox build (Firefox 115 or newer, Zen). It is a separate code bas
 3. Once the tab is not the one you are looking at, the extension discards it. That is the step that actually releases the memory. Firefox refuses to discard the tab you are looking at, so the extension retries as soon as you switch away. If you restore a tab, it is protected from discarding for 15 seconds while it loads.
 4. The placeholder page shows the favicon, the title, the original URL as a link, when the tab was suspended, how long ago that was (refreshed every 10 seconds) and a Restore button.
 
-Restoring navigates the same tab back to the original URL and deletes the stored record. If the record is missing, the address stored in the placeholder's own URL is used, so you do not end up on a blank page.
+Restoring goes back in the tab's own history, so the page usually returns at the scroll position you left. Firefox does not bring back text typed into forms. If there is nothing to go back to, for example in a tab opened from a backup, the original URL is loaded again. The stored record is then deleted. If the record is missing, the address stored in the placeholder's own URL is used, so you do not end up on a blank page.
 
 ## What can and cannot be suspended
 
@@ -33,7 +33,7 @@ With several tabs selected (Ctrl or Shift click in the tab strip), the shortcut 
 | None is suspended | All are suspended |
 | Mixed | The open ones are suspended, suspended ones are left alone |
 
-For a mixed selection the extension deliberately chooses to suspend, so that a habit of "suspend everything" works and nobody restores dozens of tabs at once by accident. Restoring a large selection loads every page at the same time, which costs memory and bandwidth.
+For a mixed selection the extension deliberately chooses to suspend, so that a habit of "suspend everything" works and nobody restores dozens of tabs at once by accident. A large selection is restored five tabs at a time.
 
 **Toolbar popup.** Buttons for suspending the active tab and for restoring every suspended tab in all windows.
 
@@ -56,10 +56,10 @@ The idle clock starts when you switch away from a tab, so a tab you used for hou
 
 The extension keeps snapshots of everything you have open, so a crash or an accidental window close does not cost you your tabs.
 
-- A snapshot is taken every 15 minutes by default. The interval can be set from 1 to 180 minutes. The newest 20 snapshots are kept.
+- A snapshot is taken every 15 minutes by default. The interval can be set from 1 to 180 minutes. The newest 20 snapshots are kept, and after those the last one of each day for up to 7 days.
 - A snapshot lists each tab's URL, title, favicon address, whether it was suspended, whether it was pinned and its window. Suspended tabs are recorded with their original address, not the placeholder.
 - The popup lists snapshots with the time, the tab count and how many were suspended. Open one to see every tab. From there you can open a single tab, restore the whole snapshot (after a confirmation), export it, or delete it.
-- Restoring a snapshot opens every tab as a new background tab. Tabs that were suspended come back suspended.
+- Restoring a snapshot opens every tab as a new background tab. Tabs that were suspended come back suspended, pinned tabs come back pinned.
 - "Back Up Now" in the popup and in the right-click menu takes a snapshot immediately.
 - **Previous session leftovers.** If a suspended record exists but no open tab uses it any more (for example after a crash), the extension turns it into a snapshot marked as a leftover and removes the record. This runs a minute after browser start and with each scheduled backup. Records younger than 10 minutes are ignored, because a tab that is still navigating can look orphaned.
 
@@ -74,7 +74,7 @@ Suspended tabs are always exported with their real address.
 
 ## Other behavior worth knowing
 
-- **Closing the active tab** activates the tab that takes its position, which is the one to its right, or the last tab if it was the rightmost.
+- **Closing the active tab** leaves the choice of the next tab to the browser.
 - **The popup stats** (total, active, suspended) are counted from the real open tabs in every window.
 - **Language.** The interface follows the browser language. English and Turkish are included, English is the fallback.
 

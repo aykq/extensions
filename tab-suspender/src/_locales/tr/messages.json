@@ -243,6 +243,14 @@
       }
     }
   },
+  "confirmUnsuspendAll": {
+    "message": "Askıdaki $P1$ sekme yüklenecek.\nEmin misiniz?",
+    "placeholders": {
+      "p1": {
+        "content": "$1"
+      }
+    }
+  },
   "toastAllTabsOpened": {
     "message": "Tüm sekmeler açıldı"
   },

@@ -181,3 +181,23 @@ for (const [how, failure] of FAILURES) {
     assert.deepEqual([p.$('stat-total').textContent, p.$('backup-interval').value], ['', '']);
   });
 }
+
+test('the suspended page goes back only when it is the addressed tab and has somewhere to go', async () => {
+  const p = await page({});
+  assert.equal(await p.receive({ action: 'go-back', tabId: 8 }), 'no answer');
+  assert.equal(await p.receive({ action: 'go-back', tabId: 7 }, { id: 'other' }), 'no answer');
+  assert.equal(p.history.went, 0);
+  assert.equal(await p.receive({ action: 'go-back', tabId: 7 }), true);
+  assert.equal(await p.receive({ action: 'go-back', tabId: 7 }), true);
+  assert.equal(p.history.went, 1, 'asked twice, goes back once');
+  p.history.length = 1;
+  assert.equal(await p.receive({ action: 'go-back', tabId: 7 }), false);
+});
+
+test('restoring every suspended tab asks first', async () => {
+  for (const [confirm, count, asked] of [[true, 5, true], [false, 5, false], [false, 1, true]]) {
+    const p = await openPage('popup/popup.js', { answer: background({ 'get-stats': { totalTabs: 9, activeTabs: 4, suspendedCount: count } }), confirm });
+    await p.$('btn-unsuspend-all').fire('click');
+    assert.equal(p.actions().includes('unsuspend-all'), asked);
+  }
+});

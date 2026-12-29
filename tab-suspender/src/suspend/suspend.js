@@ -165,6 +165,21 @@ document.getElementById("btn-newtab").addEventListener("click", () => {
   browser.tabs.create({});
 });
 
+let goingBack = false;
+
+browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (sender.id !== browser.runtime.id || message?.action !== "go-back") return;
+  browser.tabs.getCurrent().then((tab) => {
+    // Every open placeholder gets this message; only the addressed one may answer.
+    if (tab?.id !== message.tabId) return;
+    sendResponse(history.length > 1);
+    // The answer can get lost and the question be repeated; going back twice would skip the page.
+    if (!goingBack) history.back();
+    goingBack = true;
+  }, () => {});
+  return true;
+});
+
 // tabs.sendMessage only reaches content scripts and this is an extension page, so the background signals the icon through storage.onChanged.
 browser.storage.onChanged.addListener((changes, area) => {
   if (area !== "local" || !currentUUID) return;

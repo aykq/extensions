@@ -342,6 +342,8 @@ async function saveBackupSettings() {
 }
 
 document.getElementById("btn-unsuspend-all").addEventListener("click", async () => {
+  const { suspendedCount = 0 } = await send({ action: "get-stats" }) || {};
+  if (suspendedCount > 1 && !confirm(msg("confirmUnsuspendAll", suspendedCount))) return;
   const res = await send({ action: "unsuspend-all" });
   if (res?.error) {
     showToast(res.error);
