@@ -56,6 +56,7 @@ async function openPage(file, { answer = () => ({}), local = {}, search = '', fa
           if (failStorage) throw new Error('storage broken');
           return Object.fromEntries([].concat(keys).filter((k) => k in local).map((k) => [k, local[k]]));
         },
+        set: async (o) => { Object.assign(local, o); },
       },
       onChanged: { addListener: (fn) => changed.push(fn) },
     },

@@ -695,6 +695,23 @@ browser.runtime.onMessage.addListener(async (message, sender) => {
   if (sender.id !== browser.runtime.id) return { error: msg("errUnknownSender") };
   const { action } = message;
 
+  // The three actions of suspend/gestures.js. Reloading a suspended tab means restoring it.
+  if (action === "closeTabFocusNext" || action === "newTabAfterCurrent" || action === "reload") {
+    const { tab } = sender;
+    if (!tab) return { error: msg("errNoSenderTab") };
+    if (action === "reload") return await unsuspendTab(tab);
+    if (action === "newTabAfterCurrent") {
+      await browser.tabs.create({ windowId: tab.windowId, openerTabId: tab.id, index: tab.index + 1 });
+      return { success: true };
+    }
+    const tabs = (await browser.tabs.query({ windowId: tab.windowId })).sort((a, b) => a.index - b.index);
+    const at = tabs.findIndex((t) => t.id === tab.id);
+    const next = tabs[at + 1] || tabs[at - 1];
+    if (next) await browser.tabs.update(next.id, { active: true }).catch(() => {});
+    await browser.tabs.remove(tab.id);
+    return { success: true };
+  }
+
   if (action === "unsuspend") {
     const tab = sender.tab;
     if (!tab) return { error: msg("errNoSenderTab") };
@@ -1114,9 +1131,17 @@ browser.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
   const urlChanged = Boolean(changeInfo.url || changeInfo.status === "complete");
   if (!urlChanged) return;
 
+  let previousUrl;
   await mutateTabState((st) => {
+    previousUrl = st.urls[tabId];
     if (tab.url) st.urls[tabId] = tab.url;
   });
+
+  // The user went back from the placeholder with the browser's own button or a gesture.
+  if (isSuspendPage(previousUrl) && tab.url && tab.url === urlParamOf(previousUrl)) {
+    const uuid = extractUUIDFromUrl(previousUrl);
+    if (uuid && !(await uuidInUseElsewhere(uuid, tabId))) await deleteSuspendedEntry(uuid).catch(() => {});
+  }
 });
 
 browser.tabs.onCreated.addListener(async (tab) => {

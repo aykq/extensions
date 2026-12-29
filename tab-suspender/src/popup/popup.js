@@ -421,8 +421,17 @@ document.getElementById("auto-suspend-threshold").addEventListener("change", sav
 
 document.getElementById("backup-interval").addEventListener("change", saveBackupSettings);
 
+async function loadGestureSetting() {
+  const { suspendGestures = false } = await browser.storage.local.get("suspendGestures").catch(() => ({}));
+  document.getElementById("gestures-toggle").checked = suspendGestures;
+}
+
+document.getElementById("gestures-toggle").addEventListener("change", (e) => {
+  browser.storage.local.set({ suspendGestures: e.target.checked }).catch((err) => showToast(String(err?.message || err)));
+});
+
 async function init() {
-  await Promise.all([loadStats(), loadBackups(), loadAutoSuspendSettings(), loadBackupSettings()]);
+  await Promise.all([loadStats(), loadBackups(), loadAutoSuspendSettings(), loadBackupSettings(), loadGestureSetting()]);
 }
 
 init();

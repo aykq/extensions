@@ -29,6 +29,11 @@ async function handle(action, tab) {
 
 // Not async on purpose: Chromium would treat a returned Promise as a response channel.
 api.runtime.onMessage.addListener((message, sender) => {
-  if (!message || !message.action || !sender.tab) return;
+  if (!message || !sender.tab) return;
+  if (message.relay) {
+    api.tabs.sendMessage(sender.tab.id, message.relay).catch(() => {});
+    return;
+  }
+  if (!message.action) return;
   handle(message.action, sender.tab).catch(() => {});
 });

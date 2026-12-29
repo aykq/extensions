@@ -43,7 +43,7 @@ In both cases nothing happens and the context menu stays closed when you release
 Open the extension's options page (`chrome://extensions`, then Details, then Extension options).
 
 - **Minimum stroke length** in pixels, 20 to 400, default 60.
-- **Sites where gestures are disabled**, one domain per line. A subdomain match is included, so `example.com` also covers `maps.example.com`. Pasting a full URL is fine, the host is extracted and `www.` is dropped. Use this for pages that already use right-drag, such as map viewers, drawing tools, games and remote desktop clients.
+- **Sites where gestures are disabled**, one domain per line. The page's site counts, and so does the site of an embedded frame. A subdomain match is included, so `example.com` also covers `maps.example.com`. Pasting a full URL is fine, the host is extracted and `www.` is dropped. Use this for pages that already use right-drag, such as map viewers, drawing tools, games and remote desktop clients.
 
 Settings are stored with `storage.sync`, so they follow your browser profile if sync is on.
 
@@ -80,7 +80,8 @@ The extension makes no network requests and collects nothing. See [PRIVACY.md](P
 ## Known limits
 
 - **Pages the browser does not allow extensions on:** `chrome://` and `brave://` pages, the new tab page, the Chrome Web Store, and the built-in PDF viewer. Gestures do nothing there. Local `file://` pages work only if you enable "Allow access to file URLs" for the extension.
-- **Iframes.** Gestures start only on the top-level page. A stroke that begins on top of an embedded iframe is not seen.
+- **Embedded frames.** A stroke may start in, end in or cross an embedded frame. The trail is drawn only in the part where the stroke started.
+- **Pages of other extensions** cannot be reached. For suspended tabs, Tab Suspender has its own switch: Settings, "Gestures on suspended pages".
 - **After installing or updating**, tabs that were already open keep an old copy of the script (or none). Reload those tabs. An old copy stops on its own the first time it tries to talk to the replaced extension, and until then it only does back and forward.
 - **Pixel distance is in CSS pixels**, so zooming the page in makes the physical distance you need to drag longer.
 - **Full screen and top-layer elements** (some video players, `<dialog>`, popovers) can cover the trail line. The gesture itself still works.
@@ -93,7 +94,7 @@ The extension makes no network requests and collects nothing. See [PRIVACY.md](P
 npm test
 ```
 
-Builds the extension and runs four suites with plain Node, no packages: static checks of the manifests, the gesture state machine against a fake DOM, the background logic against a fake tabs API, and the right-click menu, text dragging and options page.
+Builds the extension and runs five suites with plain Node, no packages: static checks of the manifests, the gesture state machine against a fake DOM, the background logic against a fake tabs API, the right-click menu, text dragging and options page, and strokes across embedded frames.
 
 Layout:
 

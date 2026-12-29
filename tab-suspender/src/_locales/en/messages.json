@@ -122,6 +122,12 @@
   "opt120": {
     "message": "2 hours"
   },
+  "settingGestures": {
+    "message": "Gestures on suspended pages"
+  },
+  "settingGesturesTitle": {
+    "message": "Right-button drag gestures of the Mouse Gestures extension, which cannot run on these pages itself"
+  },
   "settingBackupInterval": {
     "message": "Backup interval"
   },

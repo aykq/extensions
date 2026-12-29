@@ -201,3 +201,27 @@ test('restoring every suspended tab asks first', async () => {
     assert.equal(p.actions().includes('unsuspend-all'), asked);
   }
 });
+
+test('gestures load on the suspended page only when they are switched on', async () => {
+  for (const on of [true, false, undefined]) {
+    const p = await page({ local: { ...stored({ originalUrl: ADDRESS, greyFavIconUrl: GREY }), suspendGestures: on } });
+    await wait(10);
+    assert.deepEqual(p.document.body.children.map((c) => c.src), on ? ['gestures.js'] : []);
+    assert.ok(p.visible('state-suspended'));
+  }
+});
+
+test('the gesture switch shows and saves the setting', async () => {
+  const local = { suspendGestures: true };
+  const p = await openPage('popup/popup.js', { answer: background(), local });
+  assert.equal(p.$('gestures-toggle').checked, true);
+  p.$('gestures-toggle').checked = false;
+  await p.$('gestures-toggle').fire('change');
+  assert.equal(local.suspendGestures, false);
+});
+
+test('gestures.js is the content script of Mouse Gestures', () => {
+  const fs = require('fs'), path = require('path');
+  const lines = (...p) => fs.readFileSync(path.join(__dirname, '..', ...p), 'utf8').replace(/\r\n/g, '\n');
+  assert.equal(lines('src', 'suspend', 'gestures.js'), lines('..', 'mouse-gestures', 'src', 'content.js'));
+});

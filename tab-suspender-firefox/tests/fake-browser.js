@@ -174,6 +174,7 @@ function boot(world) {
         navigate(tab, props.url);
         return clone(tab);
       },
+      remove: async (id) => { await sw.close(id); },
       discard: async (id) => { world.discarded.push(id); if (find(id)) find(id).discarded = true; },
       reload: async (id) => {
         world.reloaded.push(id);

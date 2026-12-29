@@ -28,9 +28,10 @@ async function openTab({ saved = {}, hostname = 'example.com' } = {}) {
     addEventListener: (t, fn) => (listeners[t] ||= []).push(fn),
     removeEventListener: (t, fn) => { listeners[t] = listeners[t].filter((f) => f !== fn); },
   };
+  window.top = window;
   const ctx = new Proxy({}, { get: () => () => {}, set: () => true });
   const chrome = {
-    runtime: { id: 'x', sendMessage: async (m) => { did.push(m.action); } },
+    runtime: { id: 'x', onMessage: { addListener() {} }, sendMessage: async (m) => { did.push(m.action); } },
     storage: { sync: { get: async (d) => ({ ...d, ...saved }) }, onChanged: { addListener: (fn) => changed.push(fn) } },
   };
   run('content.js', {

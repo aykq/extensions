@@ -75,6 +75,7 @@ Suspended tabs are always exported with their real address.
 ## Other behavior worth knowing
 
 - **Closing the active tab** leaves the choice of the next tab to the browser.
+- **Gestures on suspended pages.** The [Mouse Gestures](../mouse-gestures) extension cannot run on the placeholder page. Switch this on under Settings to use its gestures there too: down closes the tab, up opens a new one, left goes back to the page, right and back left restores it. Off by default.
 - **The popup stats** (total, active, suspended) are counted from the real open tabs in every window, not from stored records.
 - **Language.** The interface follows the browser language. English and Turkish are included, English is the fallback.
 
