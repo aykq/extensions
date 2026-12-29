@@ -122,6 +122,12 @@
   "opt120": {
     "message": "2 saat"
   },
+  "settingGestures": {
+    "message": "Askıdaki sayfada fare jestleri"
+  },
+  "settingGesturesTitle": {
+    "message": "Mouse Gestures eklentisinin sağ tuş jestleri; o eklenti bu sayfalarda kendisi çalışamaz"
+  },
   "settingBackupInterval": {
     "message": "Yedekleme sıklığı"
   },

@@ -102,6 +102,15 @@ async function doUnsuspend() {
   }
 }
 
+// Other extensions cannot run on this page, so Mouse Gestures does not reach it; gestures.js is a copy of its content script.
+async function loadGestures() {
+  const { suspendGestures } = await browser.storage.local.get("suspendGestures").catch(() => ({}));
+  if (!suspendGestures) return;
+  const script = document.createElement("script");
+  script.src = "gestures.js";
+  document.body.appendChild(script);
+}
+
 async function render() {
   const params = new URLSearchParams(window.location.search);
   // searchParams.get() already decodes; decoding again breaks titles that contain %.
@@ -152,6 +161,8 @@ async function render() {
   if (currentUUID && !baseEntry.greyFavIconUrl) {
     browser.runtime.sendMessage({ action: "repair-record" }).catch(() => {});
   }
+
+  loadGestures();
 
   if (baseEntry.suspendedAt) startElapsedTimer(baseEntry.suspendedAt);
   else setText("time-elapsed", "—");

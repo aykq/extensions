@@ -80,7 +80,8 @@ Eklenti ağ isteği yapmaz ve hiçbir şey toplamaz. Bkz. [PRIVACY.md](PRIVACY.m
 ## Bilinen sınırlar
 
 - **Tarayıcının eklentiye izin vermediği sayfalar:** `chrome://` ve `brave://` sayfaları, yeni sekme sayfası, Chrome Web Mağazası ve yerleşik PDF görüntüleyici. Orada jestler çalışmaz. Yerel `file://` sayfaları ancak eklenti için "Dosya URL'lerine erişime izin ver" açıksa çalışır.
-- **Iframe'ler.** Jestler yalnızca üst düzey sayfada başlar. Gömülü bir iframe'in üzerinde başlayan çizgi görülmez.
+- **Gömülü çerçeveler.** Çizgi gömülü bir çerçevede başlayabilir, bitebilir ya da sınırını geçebilir. İz yalnızca çizginin başladığı kısımda görünür.
+- **Başka eklentilerin sayfalarına** ulaşılamaz. Askıdaki sekmeler için Tab Suspender'ın kendi ayarı var: Ayarlar, "Askıdaki sayfada fare jestleri".
 - **Kurulum veya güncelleme sonrası** zaten açık olan sekmeler eski betik kopyasını taşır (ya da hiç taşımaz). O sekmeleri yenile. Eski kopya, değiştirilen eklentiyle ilk konuşmaya çalıştığında kendini kapatır ve o ana kadar yalnızca geri ve ileri çalışır.
 - **Piksel mesafesi CSS pikseli cinsindendir**, yani sayfayı yakınlaştırmak gereken fiziksel sürükleme mesafesini uzatır.
 - **Tam ekran ve üst katman öğeleri** (bazı video oynatıcılar, `<dialog>`, popover) iz çizgisini kapatabilir. Jestin kendisi yine çalışır.
@@ -93,7 +94,7 @@ Eklenti ağ isteği yapmaz ve hiçbir şey toplamaz. Bkz. [PRIVACY.md](PRIVACY.m
 npm test
 ```
 
-Eklentiyi derler ve paket gerektirmeyen düz Node ile dört test takımını çalıştırır: manifestlerin statik denetimi, jest durum makinesi (sahte DOM üzerinde), arka plan mantığı (sahte tabs API'siyle) ve sağ tık menüsü, metin sürükleme ile seçenekler sayfası.
+Eklentiyi derler ve paket gerektirmeyen düz Node ile beş test takımını çalıştırır: manifestlerin statik denetimi, jest durum makinesi (sahte DOM üzerinde), arka plan mantığı (sahte tabs API'siyle), sağ tık menüsü, metin sürükleme ile seçenekler sayfası ve gömülü çerçevelerden geçen çizgiler.
 
 Yapı:
 

@@ -21,10 +21,12 @@ function makeEnv(opts = {}) {
     }),
     documentElement: { appendChild: () => canvasOps.push('append') },
   };
+  win.top = win;
   let alive = true;
   const api = {
     runtime: {
       get id() { return alive ? 'ext-id' : undefined; },
+      onMessage: { addListener: () => {} },
       sendMessage: (m) => { if (opts.sendThrows) throw new Error('Extension context invalidated.'); sent.push(m.action); return Promise.resolve(); },
     },
     storage: {

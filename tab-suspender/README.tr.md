@@ -75,6 +75,7 @@ Askıdaki sekmeler her zaman gerçek adresleriyle dışa aktarılır.
 ## Bilmeye değer diğer davranışlar
 
 - **Aktif sekmeyi kapatınca** sıradaki sekmeyi tarayıcı seçer.
+- **Askıdaki sayfada fare jestleri.** [Mouse Gestures](../mouse-gestures) eklentisi bekleme sayfasında çalışamaz. Ayarlar'dan bunu açarsan jestleri orada da kullanırsın: aşağı sekmeyi kapatır, yukarı yeni sekme açar, sola sayfaya döner, sağa gidip sola dönmek geri yükler. Varsayılan olarak kapalıdır.
 - **Popup'taki sayılar** (toplam, aktif, askıda) saklı kayıtlardan değil, tüm pencerelerdeki gerçek açık sekmelerden sayılır.
 - **Dil.** Arayüz tarayıcı dilini izler. İngilizce ve Türkçe dahildir, yedek dil İngilizce.
 

@@ -17,6 +17,11 @@
   let canvas = null, ctx = null;
   let rafId = null, dirty = false;
 
+  // Mouse events go to the frame under the cursor, so a stroke that crosses a frame border ends in a frame that did not
+  // see it start. The frames of a tab tell each other about it.
+  let strokeId = null;
+  let foreign = null;   // { id, points } of a stroke that began in another frame
+
   // ── Settings ──────────────────────────────────────────
   function applySettings(next) {
     const dist = Number(next.minDistance);
@@ -38,11 +43,22 @@
     try { if (api.storage.onChanged) api.storage.onChanged.addListener(readSettings); } catch (_) { /* ignore */ }
   }
 
+  function pageHosts() {
+    const hosts = [location.hostname];
+    if (window !== window.top) {
+      const parents = location.ancestorOrigins ? [...location.ancestorOrigins] : [document.referrer];
+      for (const url of parents) {
+        try { hosts.push(new URL(url).hostname); } catch (_) { /* no address known */ }
+      }
+    }
+    return hosts.map((h) => h.toLowerCase());
+  }
+
   function isBlocked() {
-    const host = location.hostname.toLowerCase();
+    const hosts = pageHosts();
     return settings.blockedSites.some((entry) => {
       const s = String(entry).trim().toLowerCase();
-      return s && (host === s || host.endsWith('.' + s));
+      return s && hosts.some((host) => host === s || host.endsWith('.' + s));
     });
   }
 
@@ -143,10 +159,10 @@
     try { return !!api.runtime.id; } catch (_) { return false; }
   }
 
-  function send(action) {
+  function send(message) {
     if (!alive()) { teardown(); return; }
     try {
-      const p = api.runtime.sendMessage({ action });
+      const p = api.runtime.sendMessage(message);
       if (p && p.catch) p.catch(() => {});
     } catch (_) { teardown(); }
   }
@@ -155,15 +171,58 @@
     switch (gesture) {
       case 'LEFT':       window.history.back(); break;
       case 'RIGHT':      window.history.forward(); break;
-      case 'DOWN':       send('closeTabFocusNext'); break;
-      case 'UP':         send('newTabAfterCurrent'); break;
-      case 'RIGHT_LEFT': send('reload'); break;
+      case 'DOWN':       send({ action: 'closeTabFocusNext' }); break;
+      case 'UP':         send({ action: 'newTabAfterCurrent' }); break;
+      case 'RIGHT_LEFT': send({ action: 'reload' }); break;
     }
   }
 
+  // ── Other frames of the tab ───────────────────────────
+  function tellFrames(type, id, points) {
+    send({ relay: { type, id, points } });
+  }
+
+  function onFrameMessage(m) {
+    if (!m || !m.id) return;
+    if (m.type === 'strokeStart' && m.id !== strokeId) {
+      foreign = { id: m.id, points: [] };
+      suppressCtxMenu = true;
+    }
+    if (m.id !== strokeId || !isGesturing) return;
+    if (m.type === 'strokeCancel') cancel(false);
+    if (m.type === 'strokeEnd') {
+      appendPiece(m.points);
+      finish();
+    }
+  }
+
+  // Joins the piece drawn in another frame to the end of the trail. Its positions are relative to that frame, and Brave
+  // falsifies screenX/screenY inside frames, so only its shape is used; the jump over the border repeats the last step.
+  function appendPiece(points) {
+    const last = trail[trail.length - 1];
+    const before = trail[trail.length - 2] || last;
+    const [x0, y0] = points[0];
+    const dx = 2 * last.x - before.x - x0;
+    const dy = 2 * last.y - before.y - y0;
+    for (const [x, y] of points) trail.push({ x: x + dx, y: y + dy });
+  }
+
+  function endForeign(type) {
+    const { id, points } = foreign;
+    foreign = null;
+    tellFrames(type, id, points);
+  }
+
   // ── Lifecycle ─────────────────────────────────────────
+  function finish() {
+    const gesture = analyzeGesture(trail);
+    cancel(false);
+    if (gesture) executeGesture(gesture);
+  }
+
   function cancel(releaseMenu) {
     isGesturing = false;
+    foreign = null;
     if (releaseMenu) suppressCtxMenu = false;
     trail = [];
     removeCanvas();
@@ -174,8 +233,10 @@
     if (!e.isTrusted) return;
     if (e.button === 0) {
       // Left button during a stroke cancels it; the click it would produce must not reach the page.
-      swallowClick = isGesturing;
-      if (isGesturing) { e.preventDefault(); e.stopPropagation(); cancel(false); }
+      swallowClick = isGesturing || !!foreign;
+      if (swallowClick) { e.preventDefault(); e.stopPropagation(); }
+      if (foreign) endForeign('strokeCancel');
+      if (isGesturing) cancel(false);
       return;
     }
     if (e.button !== 2) return;
@@ -184,10 +245,19 @@
     startX = e.clientX; startY = e.clientY;
     isGesturing = true;
     trail = [{ x: startX, y: startY }];
+    if (window !== window.top || window.length) {
+      strokeId = Math.random().toString(36).slice(2);
+      tellFrames('strokeStart', strokeId);
+    }
   }
 
   function onMouseMove(e) {
-    if (!e.isTrusted || !isGesturing) return;
+    if (!e.isTrusted) return;
+    if (foreign) {
+      if (e.buttons & 2) foreign.points.push([e.clientX, e.clientY]);
+      else foreign = null;
+    }
+    if (!isGesturing) return;
     // Right button already released outside the page: the stroke is dead.
     if (!(e.buttons & 2)) { cancel(true); return; }
     trail.push({ x: e.clientX, y: e.clientY });
@@ -199,10 +269,13 @@
   }
 
   function onMouseUp(e) {
-    if (!e.isTrusted || e.button !== 2 || !isGesturing) return;
-    const gesture = analyzeGesture(trail);
-    cancel(false);
-    if (gesture) executeGesture(gesture);
+    if (!e.isTrusted || e.button !== 2) return;
+    if (foreign) {
+      foreign.points.push([e.clientX, e.clientY]);
+      endForeign('strokeEnd');
+    } else if (isGesturing) {
+      finish();
+    }
   }
 
   function onClick(e) {
@@ -213,6 +286,7 @@
   }
 
   function onKeyDown(e) {
+    if (e.key === 'Escape' && foreign) endForeign('strokeCancel');
     if (e.key === 'Escape' && isGesturing) cancel(false);
     if ((e.key === 'ContextMenu' || e.key === 'F10') && !isGesturing) suppressCtxMenu = false;
   }
@@ -246,5 +320,6 @@
     for (const [type, fn] of handlers) window.removeEventListener(type, fn, true);
   }
 
+  api.runtime.onMessage.addListener(onFrameMessage);
   loadSettings();
 })();

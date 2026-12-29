@@ -574,3 +574,27 @@ test('old backups are thinned out to the last one of each day, for a week', asyn
   assert.equal(kept[19], 'https://old.example/20/5');
   assert.deepEqual(kept.slice(20), ['20/4', '19/20', '18/20', '17/20', '16/20', '15/20', '14/20'].map((x) => 'https://old.example/' + x));
 });
+
+test('gestures on a suspended page: close, new tab, restore', async () => {
+  const { world, sw } = await start([
+    { url: 'https://left.example/' }, { url: suspendUrl('r1', 'https://a.example/'), active: true, history: ['https://a.example/'] }, { url: 'https://right.example/' }]);
+  const tab = { ...tabOf(world, 2) };
+  await sw.send({ action: 'newTabAfterCurrent' }, { tab });
+  assert.deepEqual([world.created.at(-1).index, world.created.at(-1).openerTabId], [2, 2]);
+  await sw.send({ action: 'reload' }, { tab });
+  await settle();
+  assert.equal(tabOf(world, 2).url, 'https://a.example/');
+  tabOf(world, 2).url = suspendUrl('r2', 'https://a.example/');
+  await sw.send({ action: 'closeTabFocusNext' }, { tab: { ...tabOf(world, 2) } });
+  assert.equal(tabOf(world, 2), undefined);
+  assert.deepEqual(world.updates.at(-1), { id: 3, active: true });
+});
+
+test('going back from the placeholder with the browser leaves no leftover record', async () => {
+  const url = suspendUrl('r1', 'https://a.example/');
+  const { world, sw } = await start([{ url, active: true }, { url: suspendUrl('r2', 'https://b.example/') }], (w) => seedRecords(w, { r1: record('https://a.example/'), r2: record('https://b.example/') }));
+  sw.finish(1, 'https://a.example/');
+  sw.finish(2, 'https://other.example/');
+  await settle();
+  assert.deepEqual(Object.keys(records(world)), ['r2'], 'a tab that went elsewhere keeps its record');
+});
